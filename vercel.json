@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "regions": ["hnd1"],
+  "crons": [
+    {
+      "path": "/api/admin/cleanup-ips",
+      "schedule": "0 19 * * *"
+    }
+  ]
+}
