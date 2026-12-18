@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -10,404 +10,505 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Lock,
-  User,
+  ShieldCheck,
 } from "lucide-react";
 import { LexiLogo } from "@/components/logo";
 import { Button, Input } from "@/components/ui/primitives";
 import { clearUserClientCache } from "@/lib/client/cache";
+import { cn } from "@/lib/utils";
 
 type AuthTab = "login" | "register" | "recover";
 
-function AuthCardInner() {
+export function AuthScreen({ initialTab = "login" }: { initialTab?: AuthTab }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const initialTab = (searchParams.get("tab") as AuthTab) || "login";
-  const rawRedirect = searchParams.get("redirect") || "/dashboard";
-  const redirectTo =
-    rawRedirect.startsWith("/") &&
-    !rawRedirect.startsWith("//") &&
-    rawRedirect !== "/" &&
-    rawRedirect !== "/auth"
-      ? rawRedirect
+  const redirectParam = searchParams.get("redirect");
+  const safeRedirect =
+    redirectParam &&
+    redirectParam.startsWith("/") &&
+    !redirectParam.startsWith("//") &&
+    redirectParam !== "/" &&
+    redirectParam !== "/auth"
+      ? redirectParam
       : "/dashboard";
 
-  const [tab, setTab] = useState<AuthTab>(
-    initialTab === "register" || initialTab === "recover" ? initialTab : "login"
-  );
+  const [tab, setTab] = useState<AuthTab>(initialTab);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [recoveryCodeInput, setRecoveryCodeInput] = useState("");
-  const [showPwd, setShowPwd] = useState(false);
-  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-
   const [issuedRecoveryCode, setIssuedRecoveryCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const switchTab = (next: AuthTab) => {
-    setTab(next);
+  const resetMessages = () => {
     setError(null);
     setSuccessMsg(null);
   };
 
-  const handleCopyCode = async () => {
-    if (!issuedRecoveryCode) return;
-    try {
-      await navigator.clipboard.writeText(issuedRecoveryCode);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Ignore clipboard failure
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setSuccessMsg(null);
-    setLoading(true);
-
+    resetMessages();
+    setSubmitting(true);
     try {
-      if (tab === "login") {
-        const res = await fetch("/api/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, password }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          setError(data.error || "登录失败");
-          return;
-        }
-        clearUserClientCache();
-        if (data.user?.mustChangePassword) {
-          router.replace("/settings?forcePasswordChange=1");
-        } else {
-          router.replace(redirectTo);
-        }
+      clearUserClientCache();
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: username.trim(), password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "登录失败，请检查用户名和密码");
         return;
       }
-
-      if (tab === "register") {
-        const res = await fetch("/api/auth/register", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, password, confirmPassword }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          setError(data.error || "注册失败");
-          return;
-        }
-        clearUserClientCache();
-        setIssuedRecoveryCode(data.recoveryCode);
-        return;
-      }
-
-      if (tab === "recover") {
-        const res = await fetch("/api/auth/recover", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            username,
-            recoveryCode: recoveryCodeInput,
-            newPassword: password,
-            confirmPassword,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          setError(data.error || "账户恢复失败");
-          return;
-        }
-        setSuccessMsg(data.message);
-        setIssuedRecoveryCode(data.newRecoveryCode);
+      if (data.mustChangePassword) {
+        router.replace("/settings?forcePasswordChange=1");
+      } else {
+        router.replace(safeRedirect);
       }
     } catch {
       setError("网络连接异常，请稍后重试");
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
-  if (issuedRecoveryCode) {
-    return (
-      <div className="w-full max-w-[400px] rounded-2xl lexi-surface p-6 sm:p-7 lexi-enter">
-        <div className="flex items-center gap-3 mb-5">
-          <div className="h-10 w-10 rounded-xl bg-[var(--brand-soft)] text-[var(--brand)] flex items-center justify-center shrink-0">
-            <KeyRound className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-base font-semibold text-[var(--text-primary)]">
-              请保存一次性恢复码
-            </h1>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              {tab === "register" ? "注册已完成，仅展示这一次" : "密码已重置，新恢复码已生成"}
-            </p>
-          </div>
-        </div>
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    if (password !== confirmPassword) {
+      setError("两次输入的密码不一致");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      clearUserClientCache();
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: username.trim(),
+          password,
+          confirmPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "注册失败");
+        return;
+      }
+      setIssuedRecoveryCode(data.recoveryCode);
+      setSuccessMsg("账号创建成功，请妥善保存下方一次性恢复码。");
+    } catch {
+      setError("网络连接异常，请稍后重试");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-        {successMsg && (
-          <p className="text-xs text-[var(--correct)] bg-[var(--correct-soft)] rounded-xl px-3.5 py-2.5 mb-4">
-            {successMsg}
-          </p>
-        )}
+  const handleRecover = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+    if (password !== confirmPassword) {
+      setError("两次输入的新密码不一致");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/recover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: username.trim(),
+          recoveryCode: recoveryCode.trim(),
+          newPassword: password,
+          confirmPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "密码重置失败");
+        return;
+      }
+      setIssuedRecoveryCode(data.newRecoveryCode);
+      setSuccessMsg(data.message || "密码已重置，请保存新的一次性恢复码。");
+    } catch {
+      setError("网络连接异常，请稍后重试");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-        <div className="rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-4 text-center mb-4">
-          <p className="font-mono text-lg font-semibold tracking-wider text-[var(--text-primary)] select-all">
-            {issuedRecoveryCode}
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleCopyCode}
-            className="mt-3"
-          >
-            {copied ? <Check className="h-3.5 w-3.5 text-[var(--correct)]" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? "已复制" : "复制恢复码"}
-          </Button>
-        </div>
-
-        <p className="text-xs text-[var(--text-secondary)] leading-relaxed mb-5">
-          忘记密码时可凭此恢复码重设密码，使用一次后自动失效。
-        </p>
-
-        <Button
-          type="button"
-          size="lg"
-          className="w-full"
-          onClick={() => {
-            if (tab === "recover") {
-              setIssuedRecoveryCode(null);
-              switchTab("login");
-              setPassword("");
-              setConfirmPassword("");
-              setRecoveryCodeInput("");
-            } else {
-              router.replace(redirectTo);
-            }
-          }}
-        >
-          {tab === "recover" ? "前往登录" : "已保存，开始学习"}
-          <ArrowRight className="h-4 w-4" />
-        </Button>
-      </div>
-    );
-  }
+  const copyCode = async () => {
+    if (!issuedRecoveryCode) return;
+    await navigator.clipboard.writeText(issuedRecoveryCode);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
 
   return (
-    <div className="w-full max-w-[400px] rounded-2xl lexi-surface p-6 sm:p-7 lexi-enter">
-      {/* Brand header */}
-      <div className="flex flex-col items-center text-center mb-6">
-        <LexiLogo size="md" />
-        <p className="mt-2 text-xs text-[var(--text-secondary)]">
-          {tab === "login"
-            ? "欢迎回来，继续今日词库计划"
-            : tab === "register"
-            ? "仅需用户名和密码，3 秒开启备考"
-            : "使用一次性恢复码重置密码"}
-        </p>
-      </div>
-
-      {/* Instant segmented tab switch */}
-      <div
-        role="tablist"
-        aria-label="账户操作切换"
-        className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-subtle)] p-1 mb-5"
-      >
-        {(
-          [
-            { id: "login", label: "登录" },
-            { id: "register", label: "注册" },
-            { id: "recover", label: "忘记密码" },
-          ] as const
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.id}
-            onClick={() => switchTab(item.id)}
-            className={`h-8 rounded-lg text-[13px] font-medium transition-all duration-150 cursor-pointer ${
-              tab === item.id
-                ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(16,40,32,0.06)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      <form onSubmit={handleSubmit} className="space-y-3.5">
-        <div>
-          <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-            用户名
-          </label>
-          <div className="relative">
-            <User className="h-4 w-4 text-[var(--text-tertiary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <Input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder={tab === "login" ? "请输入用户名" : "2—20位中英文、数字或下划线"}
-              autoComplete="username"
-              autoFocus
-              required
-              className="pl-10"
-            />
-          </div>
-        </div>
-
-        {tab === "recover" && (
-          <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-              一次性恢复码
-            </label>
-            <div className="relative">
-              <KeyRound className="h-4 w-4 text-[var(--text-tertiary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <Input
-                value={recoveryCodeInput}
-                onChange={(e) => setRecoveryCodeInput(e.target.value)}
-                placeholder="LEXI-XXXX-XXXX-XXXX"
-                required
-                className="pl-10 font-mono"
+    <div className="min-h-screen lexi-auth-bg flex flex-col">
+      <main className="flex-1 flex items-center justify-center px-4 py-8 sm:py-12">
+        <div className="w-full max-w-[400px] lexi-enter">
+          {/* Top Brand + Tranquil Lake Illustration (Screen 08) */}
+          <div className="flex flex-col items-center">
+            <LexiLogo size="md" />
+            <div className="relative w-full mt-4 mb-2 overflow-hidden">
+              <img
+                src="/assets/lexi-lake.svg"
+                alt=""
+                aria-hidden="true"
+                className="w-full h-auto max-h-[140px] object-contain dark:opacity-25 select-none pointer-events-none"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-[var(--bg-page)] to-transparent"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[var(--bg-page)] to-transparent"
               />
             </div>
           </div>
-        )}
 
-        <div>
-          <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-            {tab === "recover" ? "新密码" : "密码"}
-          </label>
-          <div className="relative">
-            <Lock className="h-4 w-4 text-[var(--text-tertiary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <Input
-              type={showPwd ? "text" : "password"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={tab === "login" ? "请输入密码" : "至少 8 位字符"}
-              autoComplete={tab === "login" ? "current-password" : "new-password"}
-              minLength={tab === "login" ? 1 : 8}
-              required
-              className="pl-10 pr-10"
-            />
-            <button
-              type="button"
-              onClick={() => setShowPwd((v) => !v)}
-              aria-label={showPwd ? "隐藏密码" : "显示密码"}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            >
-              {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
-          </div>
-        </div>
+          {issuedRecoveryCode ? (
+            /* One-time Recovery Code Confirmation */
+            <div className="mt-4 space-y-5 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6">
+              <div className="flex items-start gap-3">
+                <ShieldCheck className="h-5 w-5 text-[var(--brand)] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="text-[15px] font-semibold text-[var(--text-primary)]">
+                    {tab === "register" ? "账号已就绪" : "密码已重置"}
+                  </p>
+                  <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+                    {successMsg}
+                  </p>
+                </div>
+              </div>
 
-        {(tab === "register" || tab === "recover") && (
-          <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-              确认密码
-            </label>
-            <div className="relative">
-              <Lock className="h-4 w-4 text-[var(--text-tertiary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <Input
-                type={showConfirmPwd ? "text" : "password"}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="请再次输入密码"
-                autoComplete="new-password"
-                minLength={8}
-                required
-                className="pl-10 pr-10"
-              />
-              <button
+              <div className="rounded-xl bg-[var(--bg-subtle)] px-4 py-4 text-center space-y-2.5">
+                <p className="text-[12px] text-[var(--text-secondary)]">
+                  一次性账户恢复码（仅展示一次，请截图或抄录）
+                </p>
+                <p className="font-mono text-lg font-semibold tracking-wider text-[var(--text-primary)] select-all">
+                  {issuedRecoveryCode}
+                </p>
+                <Button type="button" variant="outline" size="sm" onClick={copyCode}>
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-[var(--correct)]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copied ? "已复制" : "复制恢复码"}
+                </Button>
+              </div>
+
+              <Button
                 type="button"
-                onClick={() => setShowConfirmPwd((v) => !v)}
-                aria-label={showConfirmPwd ? "隐藏确认密码" : "显示确认密码"}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                size="lg"
+                className="w-full"
+                onClick={() => {
+                  if (tab === "register") {
+                    router.replace(safeRedirect);
+                  } else {
+                    setIssuedRecoveryCode(null);
+                    setTab("login");
+                    setPassword("");
+                    setConfirmPassword("");
+                    setRecoveryCode("");
+                    resetMessages();
+                  }
+                }}
               >
-                {showConfirmPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
+                {tab === "register" ? "已保存，开始学习" : "返回登录"}
+                <ArrowRight className="h-4 w-4" />
+              </Button>
             </div>
-          </div>
-        )}
+          ) : (
+            <div className="mt-2">
+              {/* Editorial Underline Tabs: 登录 / 注册 (Screen 08) */}
+              <div className="flex items-center gap-6 border-b border-[var(--border-subtle)] mb-6">
+                {(
+                  [
+                    { id: "login", label: "登录" },
+                    { id: "register", label: "注册" },
+                    ...(tab === "recover" ? [{ id: "recover" as const, label: "找回密码" }] : []),
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setTab(item.id);
+                      resetMessages();
+                    }}
+                    className={cn(
+                      "relative pb-3 text-[15px] transition-colors cursor-pointer",
+                      tab === item.id
+                        ? "font-semibold text-[var(--brand)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    )}
+                  >
+                    {item.label}
+                    {tab === item.id && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute bottom-0 inset-x-0 h-[2px] bg-[var(--brand)] rounded-full"
+                      />
+                    )}
+                  </button>
+                ))}
+              </div>
 
-        {error && (
-          <div className="rounded-xl bg-[var(--wrong-soft)] border border-[var(--wrong)]/20 px-3.5 py-2.5 text-xs text-[var(--wrong)]">
-            {error}
-          </div>
-        )}
+              {error && (
+                <div className="mb-4 rounded-xl bg-[var(--wrong-soft)] border border-[var(--wrong)]/25 px-3.5 py-2.5 text-[13px] text-[var(--wrong)]">
+                  {error}
+                </div>
+              )}
 
-        <Button type="submit" size="lg" loading={loading} className="w-full mt-1">
-          {tab === "login"
-            ? "登录"
-            : tab === "register"
-            ? "注册并开始学习"
-            : "重置密码"}
-        </Button>
-      </form>
+              {/* Login Form */}
+              {tab === "login" && (
+                <form onSubmit={handleLogin} className="space-y-4">
+                  <div>
+                    <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
+                      用户名
+                    </label>
+                    <Input
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="输入用户名"
+                      autoComplete="username"
+                      autoFocus
+                      required
+                    />
+                  </div>
 
-      {/* Compact secondary switch links inside card — zero privacy wall */}
-      <div className="mt-4 flex items-center justify-between text-xs text-[var(--text-secondary)]">
-        {tab === "login" ? (
-          <>
-            <button
-              type="button"
-              onClick={() => switchTab("register")}
-              className="hover:text-[var(--brand)] transition-colors cursor-pointer"
-            >
-              没有账号？注册账号
-            </button>
-            <button
-              type="button"
-              onClick={() => switchTab("recover")}
-              className="hover:text-[var(--brand)] transition-colors cursor-pointer"
-            >
-              忘记密码
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={() => switchTab("login")}
-            className="mx-auto hover:text-[var(--brand)] transition-colors cursor-pointer"
+                  <div>
+                    <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
+                      密码
+                    </label>
+                    <div className="relative">
+                      <Input
+                        type={showPassword ? "text" : "password"}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="输入密码"
+                        className="pr-10"
+                        autoComplete="current-password"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer p-1"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="pt-2">
+                    <Button type="submit" size="lg" loading={submitting} className="w-full">
+                      登录并继续
+                      <ArrowRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+
+                  <div className="pt-1 text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTab("recover");
+                        resetMessages();
+                      }}
+                      className="text-[13px] text-[var(--text-secondary)] hover:text-[var(--brand)] transition-colors cursor-pointer py-1"
+                    >
+                      忘记密码
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Register Form */}
+              {tab === "register" && (
+                <form onSubmit={handleRegister} className="space-y-4">
+                  <div>
+                    <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
+                      用户名
+                    </label>
+                    <Input
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="2–20 位中英文、数字或下划线"
+                      autoComplete="username"
+                      autoFocus
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
+                      密码
+                    </label>
+                    <div className="relative">
+                      <Input
+                        type={showPassword ? "text" : "password"}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="至少 8 位字符"
+                        className="pr-10"
+                        autoComplete="new-password"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer p-1"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
+                      确认密码
+                    </label>
+                    <Input
+                      type={showPassword ? "text" : "password"}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="再次输入密码"
+                      autoComplete="new-password"
+                      required
+                    />
+                  </div>
+
+                  <div className="pt-2">
+                    <Button type="submit" size="lg" loading={submitting} className="w-full">
+                      注册并开始
+                      <ArrowRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+
+                  <p className="text-center text-[13px] text-[var(--text-secondary)] pt-1">
+                    已有账号？
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTab("login");
+                        resetMessages();
+                      }}
+                      className="text-[var(--brand)] font-medium hover:underline cursor-pointer ml-1"
+                    >
+                      直接登录
+                    </button>
+                  </p>
+                </form>
+              )}
+
+              {/* Recover Form */}
+              {tab === "recover" && (
+                <form onSubmit={handleRecover} className="space-y-4">
+                  <div>
+                    <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
+                      用户名
+                    </label>
+                    <Input
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="输入用户名"
+                      autoFocus
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
+                      一次性恢复码
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="h-4 w-4 text-[var(--text-tertiary)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <Input
+                        value={recoveryCode}
+                        onChange={(e) => setRecoveryCode(e.target.value)}
+                        placeholder="LEXI-XXXX-XXXX-XXXX"
+                        className="pl-10 font-mono uppercase"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
+                      新密码
+                    </label>
+                    <Input
+                      type={showPassword ? "text" : "password"}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="至少 8 位新密码"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
+                      确认新密码
+                    </label>
+                    <Input
+                      type={showPassword ? "text" : "password"}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="再次输入新密码"
+                      required
+                    />
+                  </div>
+
+                  <div className="pt-2">
+                    <Button type="submit" size="lg" loading={submitting} className="w-full">
+                      验证恢复码并重置
+                    </Button>
+                  </div>
+
+                  <div className="text-center pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTab("login");
+                        resetMessages();
+                      }}
+                      className="text-[13px] text-[var(--text-secondary)] hover:text-[var(--brand)] cursor-pointer"
+                    >
+                      返回登录
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
+      </main>
+
+      {/* Quiet Footer outside form */}
+      <footer className="py-5 text-center text-[12px] text-[var(--text-tertiary)]">
+        <div className="inline-flex items-center gap-3">
+          <span>拾词 Lexi</span>
+          <span aria-hidden="true">·</span>
+          <Link
+            href="/privacy"
+            className="hover:text-[var(--text-secondary)] underline underline-offset-4 transition-colors"
           >
-            已有账号？直接登录
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-export function AuthScreen() {
-  return (
-    <div className="min-h-screen flex flex-col justify-between lexi-auth-bg px-4 py-8">
-      <div className="flex-1 flex items-center justify-center">
-        <Suspense
-          fallback={
-            <div className="w-full max-w-[400px] h-[380px] rounded-2xl lexi-surface animate-pulse" />
-          }
-        >
-          <AuthCardInner />
-        </Suspense>
-      </div>
-
-      {/* Minimal external footer with privacy policy link */}
-      <footer className="pt-6 text-center text-xs text-[var(--text-tertiary)] flex items-center justify-center gap-3">
-        <span>拾词 Lexi</span>
-        <span>·</span>
-        <Link
-          href="/privacy"
-          className="hover:text-[var(--text-secondary)] underline underline-offset-4 transition-colors"
-        >
-          隐私与数据说明
-        </Link>
+            隐私与数据说明
+          </Link>
+        </div>
       </footer>
     </div>
   );

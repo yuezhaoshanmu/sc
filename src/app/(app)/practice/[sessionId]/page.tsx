@@ -6,11 +6,13 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Cloud,
   CloudOff,
-  Flame,
+  CornerDownLeft,
   HelpCircle,
+  Keyboard,
   Lightbulb,
   Loader2,
   Pause,
@@ -59,6 +61,39 @@ interface SessionPayload {
   session: PracticeSessionRecord;
   items: EnrichedItem[];
 }
+
+/**
+ * Detects whether a misspelling is a pure adjacent-letter transposition (e.g. "contorl" vs "control")
+ * so we show "再看一下字母顺序" ONLY when it is genuinely a letter-order swap.
+ */
+function detectAdjacentTransposition(
+  rawUser: string,
+  rawTarget: string
+): { start: number; end: number } | null {
+  const u = rawUser.trim().toLowerCase();
+  const t = rawTarget.trim().toLowerCase();
+  if (!u || u.length !== t.length || u === t) return null;
+  const diffs: number[] = [];
+  for (let i = 0; i < u.length; i++) {
+    if (u[i] !== t[i]) diffs.push(i);
+  }
+  if (
+    diffs.length === 2 &&
+    diffs[1] === diffs[0] + 1 &&
+    u[diffs[0]] === t[diffs[1]] &&
+    u[diffs[1]] === t[diffs[0]]
+  ) {
+    return { start: diffs[0], end: diffs[1] + 1 };
+  }
+  return null;
+}
+
+const QUESTION_TYPE_LABEL: Record<string, string> = {
+  zh2en: "中译英拼写",
+  en2zh: "英译中释义",
+  listen: "听音拼写",
+  flashcard: "记忆卡片",
+};
 
 export default function PracticeRoomPage() {
   const params = useParams<{ sessionId: string }>();
@@ -112,6 +147,12 @@ export default function PracticeRoomPage() {
   const autoNextTimerRef = useRef<number | null>(null);
   const syncControllerRef = useRef<PracticeSyncController | null>(null);
   const answeredIdsRef = useRef<Set<string>>(new Set());
+
+  // Editorial progressive-disclosure UI states
+  const [showHintPanel, setShowHintPanel] = useState(false);
+  const [showFeedbackHomophonic, setShowFeedbackHomophonic] = useState(false);
+  const [showReinforceBox, setShowReinforceBox] = useState(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
 
   // Initialize session: 0ms from preloaded handoff, or fast single GET on reload/resume
   const loadSession = useCallback(async () => {
@@ -276,6 +317,9 @@ export default function PracticeRoomPage() {
 
     setInputVal("");
     setRevealedHints([]);
+    setShowHintPanel(false);
+    setShowFeedbackHomophonic(false);
+    setShowReinforceBox(false);
     setCardFlipped(false);
     setFeedback(null);
     setRetryInput("");
@@ -686,83 +730,71 @@ export default function PracticeRoomPage() {
     session.completed_count + (feedback ? 0 : 1),
     session.planned_count
   );
-  const streakMilestone =
-    session.current_streak >= 3 ? `连续答对 ${session.current_streak} 题` : null;
+
+  // Adaptive serif prompt size for short vs long Chinese meanings
+  const zhPromptSize =
+    word.meanings.length <= 6
+      ? "text-[42px] sm:text-[60px]"
+      : word.meanings.length <= 14
+      ? "text-[32px] sm:text-[46px]"
+      : "text-[24px] sm:text-[34px]";
+
+  const transposition =
+    feedback?.result === "wrong" && (qType === "zh2en" || qType === "listen")
+      ? detectAdjacentTransposition(feedback.userAnswer || "", word.word)
+      : null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg-page)]">
-      {/* Minimalist Focus Top Bar: Exit | Sleek Progress | Counter & Controls */}
-      <header className="sticky top-0 z-20 bg-[var(--bg-page)]/92 backdrop-blur-md border-b border-[var(--border-subtle)]/70">
-        <div className="max-w-3xl mx-auto px-4 h-14 flex items-center gap-3 sm:gap-4">
+    <div className="min-h-[100dvh] flex flex-col bg-[var(--bg-page)]">
+      {/* Top Focus Header (Screen 03 & 04) */}
+      <header className="sticky top-0 z-20 bg-[var(--bg-page)]/95 backdrop-blur-sm border-b border-[var(--border-subtle)]">
+        <div className="max-w-[1136px] mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={handleSaveAndExit}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 text-[14px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0 min-h-[44px]"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">退出</span>
+            <span className="hidden sm:inline">退出练习</span>
           </button>
 
-          <div className="flex-1 min-w-0">
-            <ProgressBar
-              value={session.completed_count}
-              max={session.planned_count}
-              className="h-2"
-            />
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            <span className="font-en text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+          {/* Center Progress Line + Counter */}
+          <div className="flex-1 max-w-md flex items-center gap-3.5">
+            <div className="flex-1 h-1.5 rounded-full bg-[var(--border-subtle)]/70 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[var(--brand)] transition-[width] duration-200"
+                style={{
+                  width: `${
+                    session.planned_count > 0
+                      ? Math.min(100, (session.completed_count / session.planned_count) * 100)
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+            <span className="text-[14px] font-medium text-[var(--text-primary)] tabular-nums shrink-0">
               {displayQuestionNum}
               <span className="text-[var(--text-tertiary)] font-normal">
-                /{session.planned_count}
+                {" "}
+                / {session.planned_count}
               </span>
             </span>
+          </div>
 
+          {/* Right: Quiet Timer + Settings + Pause */}
+          <div className="flex items-center gap-2 shrink-0">
             {settings?.enableTimer !== false && (
-              <span className="hidden sm:inline-flex items-center gap-1 font-en text-xs text-[var(--text-tertiary)] tabular-nums">
-                <Clock className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline-flex items-center gap-1 text-[13.5px] text-[var(--text-tertiary)] tabular-nums mr-1">
                 {formatShortDuration(elapsedSeconds)}
               </span>
             )}
-
-            {/* Quiet Cloud Sync Indicator */}
-            <button
-              type="button"
-              onClick={() => void syncControllerRef.current?.flushNow()}
-              title={
-                syncStatus.lastError ||
-                (syncStatus.pendingCount > 0
-                  ? `${syncStatus.pendingCount} 题待云端同步`
-                  : "学习进度已实时同步至云端")
-              }
-              className={cn(
-                "h-7 px-2 rounded-lg text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer",
-                syncStatus.lastError
-                  ? "bg-[var(--unfamiliar-soft)] text-[var(--unfamiliar)]"
-                  : syncStatus.syncing || syncStatus.pendingCount > 0
-                  ? "text-[var(--text-tertiary)]"
-                  : "text-[var(--correct)]"
-              )}
-            >
-              {syncStatus.lastError ? (
-                <>
-                  <CloudOff className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">暂存 {syncStatus.pendingCount}</span>
-                </>
-              ) : syncStatus.syncing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Cloud className="h-3.5 w-3.5" />
-              )}
-            </button>
 
             <button
               type="button"
               onClick={() => setShowQuickSettings((v) => !v)}
               aria-label="练习快捷设置"
               className={cn(
-                "h-8 w-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
+                "h-9 w-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
                 showQuickSettings
                   ? "bg-[var(--brand-soft)] text-[var(--brand)]"
                   : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
@@ -775,17 +807,17 @@ export default function PracticeRoomPage() {
               type="button"
               onClick={() => setPaused((p) => !p)}
               aria-label={paused ? "继续练习" : "暂停练习"}
-              className="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+              className="h-9 w-9 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
             >
               {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
             </button>
           </div>
         </div>
 
-        {/* Inline Quick Settings Bar */}
+        {/* Inline Quick Settings Drawer */}
         {showQuickSettings && (
-          <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 py-2.5 lexi-enter">
-            <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 py-3 lexi-enter">
+            <div className="max-w-[640px] mx-auto flex flex-wrap items-center justify-between gap-3 text-[12.5px]">
               <div className="flex flex-wrap items-center gap-4">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                   <input
@@ -816,20 +848,11 @@ export default function PracticeRoomPage() {
                 <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                   <input
                     type="checkbox"
-                    checked={showHomophonic}
-                    onChange={(e) => setShowHomophonic(e.target.checked)}
-                    className="accent-[var(--brand)]"
-                  />
-                  <span>显示谐音</span>
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
                     checked={autoNextOnCorrect}
                     onChange={(e) => setAutoNextOnCorrect(e.target.checked)}
                     className="accent-[var(--brand)]"
                   />
-                  <span>答对自动切题</span>
+                  <span>答对自动下一题</span>
                 </label>
               </div>
               {autoNextOnCorrect && (
@@ -862,15 +885,15 @@ export default function PracticeRoomPage() {
         )}
       </header>
 
-      {/* Main Immersive Focus Canvas */}
-      <main className="flex-1 flex flex-col items-center justify-center px-4 py-6 sm:py-10">
+      {/* Main Cardless Editorial Practice Canvas (560-640px centered) */}
+      <main className="flex-1 flex flex-col items-center justify-center px-5 py-6 sm:py-10">
         {finishSyncError ? (
-          <div className="w-full max-w-md rounded-2xl lexi-surface p-7 text-center space-y-4 lexi-enter">
+          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-7 text-center space-y-4 lexi-enter">
             <CloudOff className="h-8 w-8 text-[var(--unfamiliar)] mx-auto" />
-            <h2 className="text-lg font-semibold text-[var(--text-primary)]">
+            <h2 className="font-serif-zh text-lg font-bold text-[var(--text-primary)]">
               本轮答题已完成，等待云端同步
             </h2>
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+            <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
               {finishSyncError}（待同步 {syncStatus.pendingCount} 题，已安全保存在本地，不会丢失）
             </p>
             <Button size="lg" loading={finishing} onClick={finishAndGoSummary} className="w-full">
@@ -879,12 +902,15 @@ export default function PracticeRoomPage() {
             </Button>
           </div>
         ) : paused ? (
-          <div className="w-full max-w-md rounded-2xl lexi-surface p-8 text-center space-y-4 lexi-enter">
-            <h2 className="text-xl font-semibold text-[var(--text-primary)]">练习已暂停</h2>
-            <p className="text-sm text-[var(--text-secondary)]">
-              计时已暂停，已完成 {session.completed_count} / {session.planned_count} 题。
+          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-8 text-center space-y-5 lexi-enter">
+            <h2 className="font-serif-zh text-2xl font-bold text-[var(--text-primary)]">练习已暂停</h2>
+            <p className="text-[14px] text-[var(--text-secondary)]">
+              已完成 {session.completed_count} / {session.planned_count} 题 · 正确{" "}
+              <span className="text-[var(--correct)] font-medium">{session.correct_count}</span> · 错误{" "}
+              <span className="text-[var(--wrong)] font-medium">{session.wrong_count}</span> · 不熟{" "}
+              <span className="text-[var(--unfamiliar)] font-medium">{session.unfamiliar_count}</span>
             </p>
-            <div className="flex justify-center gap-3 pt-2">
+            <div className="flex justify-center gap-3 pt-1">
               <Button size="lg" onClick={() => setPaused(false)}>
                 <Play className="h-4 w-4" />
                 继续练习
@@ -895,226 +921,160 @@ export default function PracticeRoomPage() {
             </div>
           </div>
         ) : (
-          <div key={currentItem.id} className="w-full max-w-2xl space-y-5 lexi-enter">
-            {/* Quiet Meta Strip above main prompt */}
-            <div className="flex items-center justify-between gap-2 px-1">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-[var(--text-tertiary)]">
-                  {word.original_level}类 · {word.original_group}
-                </span>
+          <div key={currentItem.id} className="w-full max-w-[600px] flex flex-col items-center lexi-enter">
+            {/* Quiet Top Meta Line: Mode | Group | Frequency   ☆ */}
+            <div className="w-full flex items-center justify-between text-[13px] text-[var(--text-tertiary)] mb-10 sm:mb-12">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span>{QUESTION_TYPE_LABEL[qType] || "单词练习"}</span>
+                <span aria-hidden="true" className="text-[var(--border-strong)]">|</span>
+                <span>{word.original_group}</span>
                 {settings?.showFrequency !== false && (
-                  <Badge variant="brand">真题 {word.total_frequency} 次</Badge>
-                )}
-                {streakMilestone && (
-                  <Badge variant="correct" className="lexi-pop">
-                    <Flame className="h-3 w-3" />
-                    {streakMilestone}
-                  </Badge>
+                  <>
+                    <span aria-hidden="true" className="text-[var(--border-strong)]">|</span>
+                    <span>真题 {word.total_frequency} 次</span>
+                  </>
                 )}
               </div>
-
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-[var(--correct)] font-en font-medium">
-                  对 {session.correct_count}
-                </span>
-                <span className="text-[var(--wrong)] font-en font-medium">
-                  错 {session.wrong_count}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleToggleFavorite}
-                  title="收藏单词 (Alt+S)"
-                  aria-label="收藏单词"
-                  className={cn(
-                    "h-7 px-2 rounded-lg inline-flex items-center gap-1 transition-colors cursor-pointer",
-                    currentItem.is_favorite
-                      ? "bg-[var(--favorite-soft)] text-[var(--favorite)]"
-                      : "text-[var(--text-tertiary)] hover:text-[var(--favorite)] hover:bg-[var(--bg-subtle)]"
-                  )}
-                >
-                  <Star className={cn("h-3.5 w-3.5", currentItem.is_favorite && "fill-current")} />
-                  <span className="hidden sm:inline">{currentItem.is_favorite ? "已藏" : "收藏"}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleToggleFavorite}
+                title="收藏单词 (Alt+S)"
+                aria-label="收藏单词"
+                className={cn(
+                  "h-9 w-9 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer",
+                  currentItem.is_favorite
+                    ? "text-[var(--favorite)]"
+                    : "text-[var(--text-tertiary)] hover:text-[var(--favorite)]"
+                )}
+              >
+                <Star className={cn("h-[18px] w-[18px]", currentItem.is_favorite && "fill-current")} />
+              </button>
             </div>
 
-            {/* Central Serene Learning Card */}
-            <div className="rounded-3xl lexi-surface px-5 py-7 sm:px-10 sm:py-10 space-y-7">
-              {/* Prompt Stage */}
-              <div className="text-center space-y-3">
-                {qType === "zh2en" && (
-                  <>
-                    <p className="text-xs text-[var(--text-tertiary)]">看中文 · 拼写英文单词</p>
-                    <h2 className="text-2xl sm:text-4xl font-semibold text-[var(--text-primary)] leading-snug tracking-tight">
-                      {word.meanings}
-                    </h2>
-                    {word.part_of_speech && (
-                      <p className="text-xs text-[var(--text-tertiary)]">
-                        词性：{word.part_of_speech}
-                      </p>
+            {/* Prompt Stage */}
+            <div className="w-full text-center space-y-3 mb-8 sm:mb-10">
+              {qType === "zh2en" && (
+                <>
+                  <h2
+                    className={cn(
+                      "font-serif-zh font-bold text-[var(--text-primary)] leading-snug tracking-tight break-words",
+                      zhPromptSize
                     )}
-                  </>
-                )}
+                  >
+                    {word.meanings}
+                  </h2>
+                  {word.part_of_speech && (
+                    <p className="text-[13px] text-[var(--text-tertiary)]">{word.part_of_speech}</p>
+                  )}
+                </>
+              )}
 
-                {(qType === "en2zh" || qType === "flashcard") && (
-                  <>
-                    <p className="text-xs text-[var(--text-tertiary)]">
-                      {qType === "en2zh"
-                        ? "看英文 · 填写任意一个核心中文释义"
-                        : "先在脑中主动回忆词义，按空格键或点击翻面"}
-                    </p>
-                    <h2
-                      className={cn(
-                        "font-en font-semibold text-[var(--text-primary)] leading-tight break-words",
-                        wordDisplaySize
-                      )}
+              {(qType === "en2zh" || qType === "flashcard") && (
+                <>
+                  <h2
+                    className={cn(
+                      "font-en font-normal text-[var(--text-primary)] leading-tight break-words",
+                      wordDisplaySize
+                    )}
+                  >
+                    {word.word}
+                  </h2>
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                    {settings?.showPhonetic !== false && (
+                      <span className="font-ipa text-[15px] text-[var(--text-secondary)]">
+                        /{word.phonetic}/
+                      </span>
+                    )}
+                    <PronunciationButton word={word.word} size="sm" label="听发音" showControls />
+                  </div>
+                </>
+              )}
+
+              {qType === "listen" && (
+                <div className="space-y-4 py-2">
+                  <p className="text-[14px] text-[var(--text-secondary)]">听发音，拼写英文单词</p>
+                  <div className="flex justify-center">
+                    <PronunciationButton
+                      word={word.word}
+                      size="lg"
+                      label="播放 / 重听读音"
+                      showControls
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Flashcard Mode */}
+            {qType === "flashcard" && !feedback && (
+              <div className="w-full space-y-6">
+                {!cardFlipped ? (
+                  <div className="flex justify-center">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      onClick={() => setCardFlipped(true)}
+                      className="px-10 h-12"
                     >
-                      {word.word}
-                    </h2>
-                    <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                      {settings?.showPhonetic !== false && (
-                        <span className="font-ipa text-base text-[var(--brand)]">
-                          /{word.phonetic}/
-                        </span>
-                      )}
-                      <PronunciationButton word={word.word} size="sm" label="听读音" showControls />
-                    </div>
-                    {qType === "en2zh" && showHomophonic && (
-                      <p className="text-xs text-[var(--text-tertiary)]">
-                        助记谐音：{word.chinese_pronunciation}
+                      点击翻面查看释义（Space）
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-6 lexi-enter text-center">
+                    <div className="py-4 border-y border-[var(--border-subtle)] space-y-2">
+                      <p className="font-serif-zh text-[26px] font-bold text-[var(--text-primary)]">
+                        {word.meanings}
                       </p>
-                    )}
-                  </>
-                )}
+                      {showHomophonic && (
+                        <p className="text-[13px] text-[var(--text-secondary)]">
+                          谐音：{word.chinese_pronunciation}
+                        </p>
+                      )}
+                      {word.phrases?.length > 0 && (
+                        <p className="text-[13px] text-[var(--brand)] pt-1">
+                          搭配：{word.phrases.join(" · ")}
+                        </p>
+                      )}
+                      {word.example_sentence && (
+                        <p className="font-en text-[13.5px] text-[var(--text-secondary)] italic pt-1">
+                          {word.example_sentence}
+                        </p>
+                      )}
+                    </div>
 
-                {qType === "listen" && (
-                  <div className="space-y-4 py-2">
-                    <p className="text-xs text-[var(--text-tertiary)]">听发音 · 拼写完整英文单词</p>
-                    <div className="flex justify-center">
-                      <PronunciationButton
-                        word={word.word}
-                        size="lg"
-                        label="播放 / 重听读音"
-                        showControls
-                      />
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <Button variant="primary" onClick={() => handleSubmit("flashcard", "mastered")}>
+                        已掌握
+                      </Button>
+                      <Button variant="outline" onClick={() => handleSubmit("flashcard", "vague")}>
+                        有点模糊
+                      </Button>
+                      <Button variant="warning" onClick={() => handleSubmit("flashcard", "unfamiliar")}>
+                        不熟
+                      </Button>
+                      <Button variant="danger" onClick={() => handleSubmit("flashcard", "unknown")}>
+                        完全不会
+                      </Button>
                     </div>
                   </div>
                 )}
               </div>
+            )}
 
-              {/* Progressive Hints (zh2en / listen before submit) */}
-              {!feedback && (qType === "zh2en" || qType === "listen") && (
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    {[
-                      { id: "first_letter", label: "首字母" },
-                      { id: "length", label: "词长" },
-                      { id: "phonetic", label: "音标" },
-                      { id: "homophonic", label: "谐音" },
-                      { id: "audio", label: "听发音" },
-                    ].map((h) => (
-                      <button
-                        key={h.id}
-                        type="button"
-                        onClick={() => handleRevealHint(h.id)}
-                        className={cn(
-                          "px-2.5 py-1 rounded-lg text-xs border transition-colors cursor-pointer inline-flex items-center gap-1",
-                          revealedHints.includes(h.id)
-                            ? "border-[var(--brand)]/50 bg-[var(--brand-soft)] text-[var(--brand)]"
-                            : "border-[var(--border-subtle)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
-                        )}
-                      >
-                        <Lightbulb className="h-3 w-3" />
-                        {h.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {revealedHints.length > 0 && (
-                    <div className="rounded-xl bg-[var(--bg-subtle)]/80 px-4 py-2.5 text-center text-xs text-[var(--text-primary)] flex flex-wrap items-center justify-center gap-3 lexi-enter">
-                      {revealedHints.includes("first_letter") && (
-                        <span>
-                          首字母 <strong className="font-en text-sm">{word.word[0]}</strong>
-                        </span>
-                      )}
-                      {revealedHints.includes("length") && (
-                        <span>
-                          长度 <strong className="font-en">{word.word.length}</strong> 字母
-                        </span>
-                      )}
-                      {revealedHints.includes("phonetic") && (
-                        <span className="font-ipa text-[var(--brand)]">/{word.phonetic}/</span>
-                      )}
-                      {revealedHints.includes("homophonic") && (
-                        <span>谐音：{word.chinese_pronunciation}</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Flashcard Mode */}
-              {qType === "flashcard" && (
-                <div className="space-y-4">
-                  {!cardFlipped ? (
-                    <div className="flex justify-center pt-2">
-                      <Button size="lg" onClick={() => setCardFlipped(true)} className="px-8">
-                        翻面查看释义（空格）
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="space-y-5 lexi-enter">
-                      <div className="rounded-2xl bg-[var(--bg-subtle)]/70 p-5 space-y-2 text-center">
-                        <p className="text-xl font-semibold text-[var(--text-primary)]">
-                          {word.meanings}
-                        </p>
-                        {showHomophonic && (
-                          <p className="text-xs text-[var(--text-secondary)]">
-                            助记谐音：{word.chinese_pronunciation}
-                          </p>
-                        )}
-                        {word.phrases?.length > 0 && (
-                          <p className="text-xs text-[var(--brand)] pt-1">
-                            搭配：{word.phrases.join(" · ")}
-                          </p>
-                        )}
-                        {word.example_sentence && (
-                          <p className="font-en text-xs text-[var(--text-secondary)] italic pt-1">
-                            {word.example_sentence}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                        <Button variant="primary" onClick={() => handleSubmit("flashcard", "mastered")}>
-                          已掌握
-                        </Button>
-                        <Button variant="outline" onClick={() => handleSubmit("flashcard", "vague")}>
-                          有点模糊
-                        </Button>
-                        <Button variant="warning" onClick={() => handleSubmit("flashcard", "unfamiliar")}>
-                          不熟
-                        </Button>
-                        <Button variant="danger" onClick={() => handleSubmit("flashcard", "unknown")}>
-                          完全不会
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Typing Answer Form */}
-              {qType !== "flashcard" && !feedback && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSubmit("submit");
-                  }}
-                  className="space-y-4"
-                >
+            {/* Typing Input Stage (Screen 03 & 08: Handwriting Underline Input!) */}
+            {qType !== "flashcard" && !feedback && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSubmit("submit");
+                }}
+                className="w-full space-y-6"
+              >
+                <div className="w-full max-w-[460px] mx-auto">
                   <input
                     ref={inputRef}
+                    autoFocus
                     value={inputVal}
                     onChange={(e) => setInputVal(e.target.value)}
                     onCompositionStart={() => {
@@ -1131,215 +1091,402 @@ export default function PracticeRoomPage() {
                     autoComplete="off"
                     autoCapitalize="off"
                     spellCheck={false}
-                    placeholder={
-                      qType === "en2zh" ? "输入中文释义，回车提交" : "输入英文单词，回车提交"
-                    }
+                    placeholder={qType === "en2zh" ? "写下中文释义" : "输入英文单词"}
                     className={cn(
-                      "w-full h-14 rounded-2xl bg-[var(--bg-page)] border-2 border-[var(--border-subtle)] px-5 text-center text-xl sm:text-2xl font-medium text-[var(--text-primary)] placeholder:text-base placeholder:text-[var(--text-tertiary)] focus:border-[var(--brand)] focus:bg-[var(--bg-card)] focus:outline-none transition-all duration-150",
-                      qType !== "en2zh" && "font-en tracking-wide"
+                      "w-full bg-transparent border-0 border-b-2 border-[var(--brand)] pb-2.5 pt-1 text-center text-[var(--text-primary)] placeholder:text-[18px] placeholder:font-sans placeholder:text-[var(--text-tertiary)]/70 focus:outline-none transition-colors",
+                      qType === "en2zh"
+                        ? "text-[26px] sm:text-[32px] font-medium"
+                        : "font-en text-[34px] sm:text-[42px] font-normal tracking-wide"
                     )}
                   />
 
-                  <div className="flex items-center gap-3">
-                    <Button
-                      type="button"
-                      variant="warning"
-                      size="lg"
-                      onClick={() => handleSubmit("unfamiliar")}
-                      className="flex-1 sm:flex-none sm:px-6"
-                    >
-                      <HelpCircle className="h-4 w-4" />
-                      不熟
-                    </Button>
-
-                    <Button
-                      type="submit"
-                      size="lg"
-                      disabled={!inputVal.trim()}
-                      className="flex-1"
-                    >
-                      提交答案
-                    </Button>
-                  </div>
-                </form>
-              )}
-
-              {/* Instant Visual Feedback Panel (<15ms!) */}
-              {feedback && (
-                <div
-                  className={cn(
-                    "rounded-2xl border p-5 space-y-4 lexi-pop",
-                    feedback.result === "correct" || feedback.result === "hinted_correct"
-                      ? "bg-[var(--correct-soft)] border-[var(--correct)]/25"
-                      : feedback.result === "unfamiliar"
-                      ? "bg-[var(--unfamiliar-soft)] border-[var(--unfamiliar)]/25"
-                      : "bg-[var(--wrong-soft)] border-[var(--wrong)]/25"
-                  )}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      {feedback.result === "correct" || feedback.result === "hinted_correct" ? (
-                        <CheckCircle2 className="h-5 w-5 text-[var(--correct)] shrink-0" />
-                      ) : feedback.result === "unfamiliar" ? (
-                        <HelpCircle className="h-5 w-5 text-[var(--unfamiliar)] shrink-0" />
-                      ) : (
-                        <XCircle className="h-5 w-5 text-[var(--wrong)] shrink-0" />
-                      )}
-                      <div>
-                        <p className="text-sm font-semibold text-[var(--text-primary)]">
-                          {feedback.result === "correct"
-                            ? "回答正确"
-                            : feedback.result === "hinted_correct"
-                            ? "借助提示答对"
-                            : feedback.result === "unfamiliar"
-                            ? "已记入不熟词汇"
-                            : feedback.grade?.feedbackMessage || "拼写有误，已记入错词本"}
-                        </p>
-                        {feedback.userAnswer && feedback.result === "wrong" && (
-                          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                            你的作答：
-                            <span className="line-through text-[var(--wrong)] font-en">
-                              {feedback.userAnswer}
-                            </span>
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                    <PronunciationButton word={word.word} size="sm" label="读音" />
-                  </div>
-
-                  {/* Character-level spelling diff */}
-                  {feedback.grade?.spellingDiff && feedback.result === "wrong" && (
-                    <div className="rounded-xl bg-[var(--bg-card)] px-4 py-3 border border-[var(--border-subtle)]">
-                      <p className="text-[11px] text-[var(--text-tertiary)] mb-1.5">
-                        字母拼写比对（绿正确 · 红拼错 · 橙漏写 · 灰多写）
-                      </p>
-                      <div className="flex flex-wrap gap-1 font-en text-base font-semibold">
-                        {feedback.grade.spellingDiff.map((seg, i) => (
-                          <span
-                            key={i}
+                  {/* Quiet Inline Aux Row: 听发音 | 提示 ⌄ (Screen 03) */}
+                  {(qType === "zh2en" || qType === "listen") && (
+                    <div className="mt-4 flex flex-col items-center gap-3">
+                      <div className="inline-flex items-center gap-4 text-[13.5px] text-[var(--text-secondary)]">
+                        <button
+                          type="button"
+                          onClick={() => handleRevealHint("audio")}
+                          className="inline-flex items-center gap-1.5 hover:text-[var(--brand)] transition-colors cursor-pointer py-1"
+                        >
+                          <Volume2 className="h-4 w-4" />
+                          <span>听发音</span>
+                        </button>
+                        <span aria-hidden="true" className="text-[var(--border-subtle)]">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowHintPanel((v) => !v)}
+                          className="inline-flex items-center gap-1 hover:text-[var(--brand)] transition-colors cursor-pointer py-1"
+                        >
+                          <Lightbulb className="h-4 w-4" />
+                          <span>提示</span>
+                          <ChevronDown
                             className={cn(
-                              "px-1.5 py-0.5 rounded",
-                              seg.op === "equal" && "text-[var(--correct)] bg-[var(--correct-soft)]",
-                              seg.op === "wrong" && "text-[var(--wrong)] bg-[var(--wrong-soft)]",
-                              seg.op === "missing" && "text-[var(--unfamiliar)] bg-[var(--unfamiliar-soft)] underline",
-                              seg.op === "extra" && "text-[var(--text-secondary)] bg-[var(--bg-subtle)] line-through"
+                              "h-3.5 w-3.5 transition-transform",
+                              showHintPanel && "rotate-180"
                             )}
-                          >
-                            {seg.char}
-                          </span>
-                        ))}
+                          />
+                        </button>
                       </div>
-                    </div>
-                  )}
 
-                  {/* Full Word Answer Card */}
-                  <div className="rounded-xl bg-[var(--bg-card)] p-4 border border-[var(--border-subtle)] space-y-2">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <div className="flex flex-wrap items-baseline gap-2.5">
-                        <span className="font-en text-2xl font-semibold text-[var(--text-primary)]">
-                          {word.word}
-                        </span>
-                        <span className="font-ipa text-sm text-[var(--brand)]">
-                          /{word.phonetic}/
-                        </span>
-                      </div>
-                      {showHomophonic && (
-                        <span className="text-xs text-[var(--text-tertiary)]">
-                          谐音：{word.chinese_pronunciation}
-                        </span>
+                      {/* Expandable Hint Options */}
+                      {showHintPanel && (
+                        <div className="flex flex-wrap items-center justify-center gap-2 lexi-enter">
+                          {[
+                            { id: "first_letter", label: "首字母" },
+                            { id: "length", label: "词长" },
+                            { id: "phonetic", label: "音标" },
+                            { id: "homophonic", label: "谐音" },
+                          ].map((h) => (
+                            <button
+                              key={h.id}
+                              type="button"
+                              onClick={() => handleRevealHint(h.id)}
+                              className={cn(
+                                "px-3 py-1 rounded-lg text-[12.5px] border transition-colors cursor-pointer",
+                                revealedHints.includes(h.id)
+                                  ? "border-[var(--brand)] bg-[var(--brand-soft)] text-[var(--brand)] font-medium"
+                                  : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              )}
+                            >
+                              {h.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Revealed Hint Values */}
+                      {revealedHints.some((h) => h !== "audio") && (
+                        <div className="flex flex-wrap items-center justify-center gap-3 text-[13px] text-[var(--text-secondary)] lexi-enter">
+                          {revealedHints.includes("first_letter") && (
+                            <span>
+                              首字母：
+                              <strong className="font-en text-[var(--brand)]">
+                                {word.word.slice(0, 1)}
+                              </strong>
+                            </span>
+                          )}
+                          {revealedHints.includes("length") && (
+                            <span>
+                              词长：<strong>{word.word.length} 字母</strong>
+                            </span>
+                          )}
+                          {revealedHints.includes("phonetic") && (
+                            <span className="font-ipa text-[var(--brand)]">/{word.phonetic}/</span>
+                          )}
+                          {revealedHints.includes("homophonic") && (
+                            <span>谐音：{word.chinese_pronunciation}</span>
+                          )}
+                        </div>
                       )}
                     </div>
-
-                    <p className="text-sm font-medium text-[var(--text-primary)]">
-                      {word.meanings}
-                    </p>
-
-                    {word.phrases?.length > 0 && (
-                      <p className="text-xs text-[var(--brand)]">
-                        常用搭配：{word.phrases.join(" · ")}
-                      </p>
-                    )}
-
-                    {word.example_sentence && (
-                      <p className="font-en text-xs text-[var(--text-secondary)] italic">
-                        例句：{word.example_sentence}
-                      </p>
-                    )}
-
-                    {word.usage_note && (
-                      <p className="text-xs text-[var(--text-secondary)]">{word.usage_note}</p>
-                    )}
-                  </div>
-
-                  {/* Reinforce Retry Input on Wrong Answer */}
-                  {feedback.result === "wrong" && (
-                    <form onSubmit={handleRetryReinforce} className="space-y-2">
-                      <div className="flex gap-2">
-                        <input
-                          data-retry-input="true"
-                          value={retryInput}
-                          onChange={(e) => setRetryInput(e.target.value)}
-                          placeholder={
-                            qType === "en2zh"
-                              ? "可重新输入正确中文巩固（不覆盖错误记录）"
-                              : "重新拼写一遍正确答案以加深记忆..."
-                          }
-                          className="flex-1 h-10 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3.5 text-sm text-[var(--text-primary)] focus:border-[var(--brand)] focus:outline-none"
-                        />
-                        <Button type="submit" variant="outline" size="md">
-                          巩固校验
-                        </Button>
-                      </div>
-                      {retryStatus && (
-                        <p className="text-xs text-[var(--brand)]">{retryStatus}</p>
-                      )}
-                    </form>
                   )}
+                </div>
 
-                  {/* Manual Review Override for ambiguous Chinese / synonym answers */}
-                  {feedback.result === "wrong" &&
-                    feedback.grade?.canRequestReview &&
-                    !feedback.reviewRequested && (
-                      <button
-                        type="button"
-                        onClick={handleRequestReview}
-                        className="text-xs text-[var(--text-secondary)] hover:text-[var(--brand)] underline underline-offset-2 cursor-pointer"
-                      >
-                        我的答案也正确？提交人工复核留痕
-                      </button>
-                    )}
-                  {feedback.reviewRequested && (
-                    <p className="text-xs text-[var(--correct)]">
-                      已记录人工复核标记（首次机判记录保持留痕）。
-                    </p>
-                  )}
-
-                  {/* Instant Next Question CTA */}
+                {/* Stable Primary Action Row: [ 不熟 ]  [ 提交答案 ↵ ] (Screen 03) */}
+                <div className="w-full max-w-[460px] mx-auto pt-4 grid grid-cols-12 gap-3">
                   <Button
                     type="button"
+                    variant="outline"
                     size="lg"
-                    loading={finishing}
-                    onClick={goNext}
-                    className="w-full h-12 text-[15px]"
+                    onClick={() => handleSubmit("unfamiliar")}
+                    className="col-span-4 h-12 text-[14.5px] bg-[var(--bg-card)]"
                   >
-                    {session.completed_count >= session.planned_count
-                      ? "完成练习，查看结算报告"
-                      : "下一题 (Enter)"}
-                    <ArrowRight className="h-4 w-4" />
+                    <HelpCircle className="h-4 w-4 text-[var(--text-secondary)]" />
+                    不熟
+                  </Button>
+
+                  <Button
+                    type="submit"
+                    size="lg"
+                    disabled={!inputVal.trim()}
+                    className="col-span-8 h-12 text-[15px]"
+                  >
+                    提交答案
+                    <CornerDownLeft className="h-4 w-4 opacity-80" />
                   </Button>
                 </div>
-              )}
-            </div>
+              </form>
+            )}
 
-            {/* Quiet Shortcut Hint Footer */}
-            <p className="hidden sm:block text-center text-[11px] text-[var(--text-tertiary)]">
-              Enter 提交 / 下一题 · Alt+P 读音 · Alt+H 提示 · Alt+U 不熟 · Alt+S 收藏 · Esc 暂停
-              {showHomophonic && " · 中文谐音仅作辅助记忆"}
-            </p>
+            {/* Instant Editorial Feedback Stage (Screen 04) */}
+            {feedback && (
+              <div className="w-full max-w-[460px] mx-auto text-center space-y-5 lexi-pop">
+                {/* Status Line */}
+                <div className="inline-flex items-center gap-2 text-[14px] font-medium">
+                  {feedback.result === "correct" || feedback.result === "hinted_correct" ? (
+                    <>
+                      <CheckCircle2 className="h-4 w-4 text-[var(--correct)]" />
+                      <span className="text-[var(--correct)]">
+                        {feedback.result === "hinted_correct" ? "借助提示答对" : "回答正确"}
+                      </span>
+                    </>
+                  ) : feedback.result === "unfamiliar" ? (
+                    <>
+                      <HelpCircle className="h-4 w-4 text-[var(--unfamiliar)]" />
+                      <span className="text-[var(--unfamiliar)]">已加入不熟词</span>
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="h-4 w-4 text-[var(--terracotta)]" />
+                      <span className="text-[var(--terracotta)]">
+                        {transposition
+                          ? "再看一下字母顺序"
+                          : feedback.grade?.feedbackMessage || "拼写有误，已记入错词本"}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {/* Wrong User Input with Terracotta Underline (Screen 04) */}
+                {feedback.result === "wrong" && feedback.userAnswer && (
+                  <div className="font-en text-[24px] sm:text-[28px] text-[var(--text-secondary)] tracking-wide">
+                    {transposition ? (
+                      <>
+                        <span>{feedback.userAnswer.slice(0, transposition.start)}</span>
+                        <span className="border-b-2 border-[var(--terracotta)] text-[var(--terracotta)] pb-0.5">
+                          {feedback.userAnswer.slice(transposition.start, transposition.end)}
+                        </span>
+                        <span>{feedback.userAnswer.slice(transposition.end)}</span>
+                      </>
+                    ) : feedback.grade?.spellingDiff ? (
+                      <span className="inline-flex flex-wrap justify-center gap-0.5">
+                        {feedback.grade.spellingDiff
+                          .filter((s) => s.op !== "missing")
+                          .map((seg, i) => (
+                            <span
+                              key={i}
+                              className={cn(
+                                seg.op === "wrong" &&
+                                  "border-b-2 border-[var(--terracotta)] text-[var(--terracotta)]",
+                                seg.op === "extra" &&
+                                  "line-through text-[var(--terracotta)]/80"
+                              )}
+                            >
+                              {seg.char}
+                            </span>
+                          ))}
+                      </span>
+                    ) : (
+                      <span className="line-through text-[var(--terracotta)]">
+                        {feedback.userAnswer}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Correct Answer in Large Editorial Serif with Mint Highlight (Screen 04) */}
+                <div className="space-y-2.5">
+                  <div className="font-en text-[40px] sm:text-[50px] font-normal leading-tight text-[var(--text-primary)] tracking-wide break-words">
+                    {transposition ? (
+                      <>
+                        <span>{word.word.slice(0, transposition.start)}</span>
+                        <span className="bg-[var(--brand-soft)] text-[var(--brand)] px-1 rounded">
+                          {word.word.slice(transposition.start, transposition.end)}
+                        </span>
+                        <span>{word.word.slice(transposition.end)}</span>
+                      </>
+                    ) : (
+                      word.word
+                    )}
+                  </div>
+
+                  {/* Phonetic + Pronunciation + Expandable Homophonic (Screen 04) */}
+                  <div className="inline-flex flex-wrap items-center justify-center gap-3 text-[14px] text-[var(--text-secondary)]">
+                    <PronunciationButton word={word.word} size="sm" label={`/${word.phonetic}/`} />
+                    {showHomophonic && word.chinese_pronunciation && (
+                      <>
+                        <span aria-hidden="true" className="text-[var(--border-subtle)]">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowFeedbackHomophonic((v) => !v)}
+                          className="inline-flex items-center gap-1 hover:text-[var(--brand)] cursor-pointer transition-colors"
+                        >
+                          <span>
+                            {showFeedbackHomophonic
+                              ? `谐音：${word.chinese_pronunciation}`
+                              : "查看谐音"}
+                          </span>
+                          <ChevronDown
+                            className={cn(
+                              "h-3.5 w-3.5 transition-transform",
+                              showFeedbackHomophonic && "rotate-180"
+                            )}
+                          />
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Show Chinese meaning when in en2zh / listen / unfamiliar */}
+                  {qType !== "zh2en" && (
+                    <p className="text-[16px] font-medium text-[var(--text-primary)] pt-1">
+                      {word.meanings}
+                    </p>
+                  )}
+                </div>
+
+                {/* Optional Inline Reinforce Spelling Input (toggled by "再拼一次") */}
+                {feedback.result === "wrong" && showReinforceBox && (
+                  <form onSubmit={handleRetryReinforce} className="pt-1 space-y-2 lexi-enter">
+                    <div className="flex gap-2">
+                      <input
+                        data-retry-input="true"
+                        autoFocus
+                        value={retryInput}
+                        onChange={(e) => setRetryInput(e.target.value)}
+                        placeholder={
+                          qType === "en2zh"
+                            ? "重新输入正确中文巩固（不覆盖错误记录）"
+                            : "重新拼写一遍正确答案..."
+                        }
+                        className="flex-1 h-11 rounded-[10px] bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3.5 text-[14px] text-[var(--text-primary)] focus:border-[var(--brand)] focus:outline-none"
+                      />
+                      <Button type="submit" variant="outline" size="md">
+                        核对
+                      </Button>
+                    </div>
+                    {retryStatus && (
+                      <p className="text-[12.5px] text-[var(--brand)]">{retryStatus}</p>
+                    )}
+                  </form>
+                )}
+
+                {/* Manual Review Override for ambiguous Chinese / synonym answers */}
+                {feedback.result === "wrong" &&
+                  feedback.grade?.canRequestReview &&
+                  !feedback.reviewRequested && (
+                    <button
+                      type="button"
+                      onClick={handleRequestReview}
+                      className="text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--brand)] underline underline-offset-4 cursor-pointer"
+                    >
+                      我的答案也正确？提交人工复核留痕
+                    </button>
+                  )}
+                {feedback.reviewRequested && (
+                  <p className="text-[12.5px] text-[var(--correct)]">
+                    已记录人工复核标记（首次机判记录保持留痕）。
+                  </p>
+                )}
+
+                {/* Action Row in Exact Same Position: [ 再拼一次 ]  [ 下一题 → ] (Screen 04) */}
+                <div className="pt-3 grid grid-cols-12 gap-3">
+                  {feedback.result === "wrong" ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="lg"
+                        onClick={() => setShowReinforceBox((v) => !v)}
+                        className="col-span-4 h-12 text-[14.5px] bg-[var(--bg-card)]"
+                      >
+                        再拼一次
+                      </Button>
+                      <Button
+                        type="button"
+                        size="lg"
+                        loading={finishing}
+                        onClick={goNext}
+                        className="col-span-8 h-12 text-[15px]"
+                      >
+                        {session.completed_count >= session.planned_count
+                          ? "查看结算报告"
+                          : "下一题"}
+                        <ArrowRight className="h-4 w-4" />
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="lg"
+                      loading={finishing}
+                      onClick={goNext}
+                      className="col-span-12 h-12 text-[15px]"
+                    >
+                      {session.completed_count >= session.planned_count
+                        ? "完成练习，查看结算报告"
+                        : "下一题"}
+                      <ArrowRight className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </main>
+
+      {/* Quiet Bottom Status & Shortcuts Bar (Screen 03 & 04) */}
+      <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-page)]">
+        <div className="max-w-[1136px] mx-auto px-4 sm:px-8 h-12 flex items-center justify-between text-[12.5px] text-[var(--text-tertiary)]">
+          <button
+            type="button"
+            onClick={() => void syncControllerRef.current?.flushNow()}
+            className="inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          >
+            {syncStatus.lastError ? (
+              <>
+                <CloudOff className="h-3.5 w-3.5 text-[var(--unfamiliar)]" />
+                <span className="text-[var(--unfamiliar)]">
+                  离线已暂存 {syncStatus.pendingCount} 题（点此重试）
+                </span>
+              </>
+            ) : syncStatus.syncing || syncStatus.pendingCount > 0 ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>正在同步 {syncStatus.pendingCount} 题...</span>
+              </>
+            ) : (
+              <>
+                <Cloud className="h-3.5 w-3.5 text-[var(--brand)]" />
+                <span>进度已保存</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowShortcutsModal((v) => !v)}
+            className="hidden sm:inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          >
+            <Keyboard className="h-3.5 w-3.5" />
+            <span>快捷键</span>
+          </button>
+        </div>
+      </footer>
+
+      {/* Optional Keyboard Shortcuts Popover */}
+      {showShortcutsModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4"
+          onClick={() => setShowShortcutsModal(false)}
+        >
+          <div
+            className="w-full max-w-xs rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-5 space-y-3 shadow-sm"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">键盘快捷键</h3>
+            <div className="space-y-2 text-[13px] text-[var(--text-secondary)]">
+              {[
+                ["Enter", "提交答案 / 下一题"],
+                ["Alt + P", "播放读音"],
+                ["Alt + H", "显示提示"],
+                ["Alt + U", "标记不熟"],
+                ["Alt + S", "收藏单词"],
+                ["Esc", "暂停 / 继续"],
+              ].map(([k, desc]) => (
+                <div key={k} className="flex items-center justify-between">
+                  <kbd className="px-2 py-0.5 rounded bg-[var(--bg-subtle)] font-mono text-[12px] text-[var(--text-primary)]">
+                    {k}
+                  </kbd>
+                  <span>{desc}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

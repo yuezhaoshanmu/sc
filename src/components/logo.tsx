@@ -8,46 +8,49 @@ interface LogoProps {
 }
 
 export function LexiLogo({ size = "md", showSubtitle = false, className }: LogoProps) {
-  const iconSize = size === "sm" ? 28 : size === "lg" ? 44 : 34;
+  const iconWidth = size === "sm" ? 24 : size === "lg" ? 34 : 28;
+  const iconHeight = Math.round((iconWidth * 39) / 35);
 
   return (
     <div className={cn("inline-flex items-center gap-2.5 select-none", className)}>
+      {/* Official Lexi open-book + terracotta bookmark mark (from assets/lexi-book.svg) */}
       <svg
-        width={iconSize}
-        height={iconSize}
-        viewBox="0 0 64 64"
+        width={iconWidth}
+        height={iconHeight}
+        viewBox="0 0 35 39"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
         className="shrink-0"
       >
-        <rect width="64" height="64" rx="16" className="fill-[#176B5B] dark:fill-[#1D594B]" />
-        <rect x="14" y="16" width="26" height="34" rx="5" fill="#FFFFFF" fillOpacity="0.22" />
-        <rect x="20" y="13" width="28" height="36" rx="6" fill="#FFFFFF" />
         <path
-          d="M27 22V39H41"
-          stroke="#123D30"
-          strokeWidth="4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+          className="fill-[#1D584C] dark:fill-[#58C4A4]"
+          d="M1 5Q10 5 16.5 11V36Q10 30 1 30Z M19 11Q26 5 34 5V30Q26 30 19 36Z"
         />
-        <path d="M34 31L41 24" stroke="#55C5A5" strokeWidth="3.5" strokeLinecap="round" />
-        <circle cx="41" cy="24" r="2.2" fill="#176B5B" />
+        <path
+          className="fill-[#B7643D] dark:fill-[#DF8969]"
+          d="M22 3l7-3v18l-3.5-1.3-3.5 4.1Z"
+        />
+        <path
+          d="M5 11q4 .5 8 3.5M5 16q4 .5 8 3.5"
+          className="stroke-[#F9F8F3] dark:stroke-[#101715]"
+          strokeWidth="1.4"
+        />
       </svg>
       <div className="flex flex-col leading-none">
         <div className="flex items-baseline gap-1.5">
           <span
             className={cn(
-              "font-semibold tracking-tight text-[var(--text-primary)]",
-              size === "lg" ? "text-2xl" : size === "sm" ? "text-base" : "text-lg"
+              "font-serif-zh font-bold tracking-tight text-[var(--text-primary)]",
+              size === "lg" ? "text-[26px]" : size === "sm" ? "text-[19px]" : "text-[21px]"
             )}
           >
             拾词
           </span>
           <span
             className={cn(
-              "font-en font-medium tracking-wide text-[var(--brand)]",
-              size === "lg" ? "text-sm" : "text-xs"
+              "font-en italic font-normal text-[var(--brand)]",
+              size === "lg" ? "text-[20px]" : size === "sm" ? "text-[16px]" : "text-[17px]"
             )}
           >
             Lexi

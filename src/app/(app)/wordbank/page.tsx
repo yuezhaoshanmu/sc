@@ -3,14 +3,13 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  ArrowDownWideNarrow,
   ChevronLeft,
   ChevronRight,
   Eye,
   EyeOff,
-  Info,
   LayoutGrid,
   List,
-  PenLine,
   Play,
   Search,
   SlidersHorizontal,
@@ -19,7 +18,6 @@ import {
 } from "lucide-react";
 import {
   Button,
-  Card,
   Input,
   Badge,
   ListPageSkeleton,
@@ -46,7 +44,6 @@ import type { MasteryLevel, WordWithUserStat } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
-const PAGE_SIZE = 50;
 
 export default function WordbankPage() {
   const router = useRouter();
@@ -62,7 +59,6 @@ export default function WordbankPage() {
     staleTimeMs: 30_000,
   });
 
-  // Load versioned 3,000-word static corpus once (memory <0.1ms -> IDB <8ms -> HTTP cached)
   useEffect(() => {
     let mounted = true;
     getStaticCorpusIndex()
@@ -82,18 +78,17 @@ export default function WordbankPage() {
     };
   }, []);
 
-  // Filters & view state
+  // Top sub-tabs: 全部 / 不熟 / 收藏
+  const [collectionTab, setCollectionTab] = useState<"all" | "unfamiliar" | "favorites">("all");
   const [q, setQ] = useState("");
   const [letter, setLetter] = useState("");
   const [level, setLevel] = useState("all");
   const [freqTier, setFreqTier] = useState("all");
-  const [minFreq, setMinFreq] = useState("");
-  const [maxFreq, setMaxFreq] = useState("");
   const [minYears, setMinYears] = useState("0");
   const [mastery, setMastery] = useState("all");
-  const [favorite, setFavorite] = useState("all");
-  const [unfamiliar, setUnfamiliar] = useState("all");
   const [sort, setSort] = useState("freq_desc");
+  const [showYearlyFreq, setShowYearlyFreq] = useState(false);
+  const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(1);
   const [showFilters, setShowFilters] = useState(false);
   const [viewMode, setViewMode] = useState<"table" | "card" | "dictation">("table");
@@ -121,17 +116,19 @@ export default function WordbankPage() {
   const favSet = useMemo(() => new Set(userState?.favoriteIds || []), [userState]);
   const statsMap = useMemo(() => userState?.stats || {}, [userState]);
 
-  // Instant (<20ms) client-side filtering, searching & sorting over 3,000 words!
   const filteredWords = useMemo(() => {
     if (!corpus) return [];
     const query = q.trim().toLowerCase();
     const minY = Number(minYears) || 0;
-    const minF = minFreq !== "" ? Number(minFreq) : null;
-    const maxF = maxFreq !== "" ? Number(maxFreq) : null;
 
     const list: CompactWord[] = [];
     for (let i = 0; i < corpus.length; i++) {
       const w = corpus[i];
+      const st: LiteWordStat | undefined = statsMap[w.id];
+
+      if (collectionTab === "unfamiliar" && !st?.iu) continue;
+      if (collectionTab === "favorites" && !favSet.has(w.id)) continue;
+
       if (letter && !w.w.toLowerCase().startsWith(letter)) continue;
       if (level !== "all" && w.l !== level) continue;
       if (minY > 0 && w.y < minY) continue;
@@ -142,10 +139,6 @@ export default function WordbankPage() {
       if (freqTier === "low" && w.f !== 1) continue;
       if (freqTier === "supplement" && w.f !== 0) continue;
 
-      if (minF !== null && w.f < minF) continue;
-      if (maxF !== null && w.f > maxF) continue;
-
-      const st: LiteWordStat | undefined = statsMap[w.id];
       const m = st?.m || "unlearned";
       if (mastery !== "all") {
         if (mastery === "unmastered") {
@@ -154,8 +147,6 @@ export default function WordbankPage() {
           continue;
         }
       }
-      if (favorite === "yes" && !favSet.has(w.id)) continue;
-      if (unfamiliar === "yes" && !st?.iu) continue;
 
       if (query) {
         const lowerW = w.w.toLowerCase();
@@ -168,7 +159,6 @@ export default function WordbankPage() {
       list.push(w);
     }
 
-    // Sort
     if (sort !== "freq_desc") {
       list.sort((a, b) => {
         const sa = statsMap[a.id];
@@ -199,25 +189,23 @@ export default function WordbankPage() {
     }
 
     return list;
-  }, [corpus, q, letter, level, freqTier, minFreq, maxFreq, minYears, mastery, favorite, unfamiliar, sort, statsMap, favSet]);
+  }, [corpus, collectionTab, q, letter, level, freqTier, minYears, mastery, sort, statsMap, favSet]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredWords.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filteredWords.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pageItems = useMemo(
-    () => filteredWords.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
-    [filteredWords, safePage]
+    () => filteredWords.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredWords, safePage, pageSize]
   );
 
   const activeFilterCount =
+    (level !== "all" ? 1 : 0) +
+    (freqTier !== "all" ? 1 : 0) +
     (minYears !== "0" ? 1 : 0) +
     (mastery !== "all" ? 1 : 0) +
-    (favorite !== "all" ? 1 : 0) +
-    (unfamiliar !== "all" ? 1 : 0) +
-    (minFreq !== "" || maxFreq !== "" ? 1 : 0) +
     (letter !== "" ? 1 : 0);
 
   const toggleFavorite = async (wordId: number) => {
-    // Optimistic immediate UI update
     const wasFav = favSet.has(wordId);
     mutateUserState((prev) => {
       if (!prev) return prev;
@@ -272,12 +260,8 @@ export default function WordbankPage() {
     setLetter("");
     setLevel("all");
     setFreqTier("all");
-    setMinFreq("");
-    setMaxFreq("");
     setMinYears("0");
     setMastery("all");
-    setFavorite("all");
-    setUnfamiliar("all");
     setSort("freq_desc");
     setPage(1);
   };
@@ -296,30 +280,28 @@ export default function WordbankPage() {
     );
   }
 
-  if (!corpus) {
-    return <ListPageSkeleton rows={8} />;
-  }
+  if (!corpus) return <ListPageSkeleton rows={8} />;
 
   return (
-    <div className="space-y-5 lexi-enter">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">
-            3000 词电子词库
+    <div className="space-y-6 lexi-enter">
+      {/* Header Row (Screen 05) */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="flex items-baseline gap-3">
+          <h1 className="font-serif-zh text-[34px] sm:text-[40px] font-bold tracking-tight text-[var(--text-primary)]">
+            全部词库
           </h1>
-          <p className="text-[13px] text-[var(--text-secondary)] mt-1">
-            默认按 2021—2025 真题频次降序 · 支持词形反查（如 took → take）与多选建练
-          </p>
+          <span className="text-[15px] text-[var(--text-secondary)] tabular-nums">
+            {filteredWords.length.toLocaleString()} 词
+          </span>
         </div>
 
-        {/* View Mode Switcher */}
+        {/* View Mode Switcher: 列表 | 卡片 | 遮盖自测 */}
         <div className="inline-flex items-center rounded-xl bg-[var(--bg-subtle)] p-1 self-start shrink-0">
           {(
             [
-              { id: "table", label: "词典列表", icon: List },
+              { id: "table", label: "列表", icon: List },
               { id: "card", label: "卡片", icon: LayoutGrid },
-              { id: "dictation", label: "遮盖自测", icon: PenLine },
+              { id: "dictation", label: "遮盖自测", icon: Eye },
             ] as const
           ).map((m) => {
             const Icon = m.icon;
@@ -329,9 +311,9 @@ export default function WordbankPage() {
                 type="button"
                 onClick={() => setViewMode(m.id)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors",
+                  "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors",
                   viewMode === m.id
-                    ? "bg-[var(--bg-card)] text-[var(--text-primary)] shadow-xs"
+                    ? "bg-[var(--bg-card)] text-[var(--brand)] shadow-xs"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 )}
               >
@@ -343,280 +325,283 @@ export default function WordbankPage() {
         </div>
       </div>
 
+      {/* Sub-Tabs: 全部 / 不熟 / 收藏 */}
+      <div className="flex items-center gap-6 border-b border-[var(--border-subtle)] text-[14.5px]">
+        {(
+          [
+            { id: "all", label: "全部" },
+            { id: "unfamiliar", label: "不熟" },
+            { id: "favorites", label: "收藏" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => {
+              setCollectionTab(t.id);
+              setPage(1);
+            }}
+            className={cn(
+              "relative pb-2.5 transition-colors cursor-pointer",
+              collectionTab === t.id
+                ? "font-semibold text-[var(--brand)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            )}
+          >
+            {t.label}
+            {collectionTab === t.id && (
+              <span
+                aria-hidden="true"
+                className="absolute bottom-0 inset-x-0 h-[2px] bg-[var(--brand)] rounded-full"
+              />
+            )}
+          </button>
+        ))}
+      </div>
+
       {backgroundError && (
         <StaleBanner message="个人学习状态同步延迟，当前显示词库与已缓存状态" onRetry={refreshUserState} />
       )}
 
-      {/* Search & Primary Filter Bar */}
-      <Card className="p-4 space-y-3">
-        <div className="grid md:grid-cols-12 gap-2.5">
-          <div className="md:col-span-5 relative">
-            <Search className="h-4 w-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <Input
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
+      {/* Single-Row Search, Filter, Sort & Yearly Toggle (Screen 05) */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[220px] max-w-md">
+          <Search className="h-4 w-4 text-[var(--text-tertiary)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Input
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setPage(1);
+            }}
+            placeholder="查单词、词形或中文释义"
+            className="pl-10 h-10 bg-[var(--bg-card)]"
+          />
+          {q && (
+            <button
+              type="button"
+              onClick={() => {
+                setQ("");
                 setPage(1);
               }}
-              placeholder="瞬时检索英文、部分拼写、词形(took)或中文释义..."
-              className="pl-10"
-            />
-            {q && (
+              aria-label="清空搜索"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <Button
+          variant={showFilters || activeFilterCount > 0 ? "secondary" : "outline"}
+          size="sm"
+          onClick={() => setShowFilters((v) => !v)}
+          className="h-10 px-3.5 bg-[var(--bg-card)]"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          筛选
+          {activeFilterCount > 0 && (
+            <span className="ml-0.5 text-[11px] font-semibold text-[var(--brand)]">
+              ({activeFilterCount})
+            </span>
+          )}
+        </Button>
+
+        <div className="relative inline-flex items-center">
+          <ArrowDownWideNarrow className="h-3.5 w-3.5 text-[var(--text-secondary)] absolute left-3 pointer-events-none" />
+          <select
+            value={sort}
+            onChange={(e) => {
+              setSort(e.target.value);
+              setPage(1);
+            }}
+            className="h-10 rounded-[10px] bg-[var(--bg-card)] border border-[var(--border-subtle)] pl-8 pr-3 text-[13px] text-[var(--text-primary)] cursor-pointer"
+          >
+            <option value="freq_desc">词频从高到低</option>
+            <option value="years_desc">跨年份从多到少</option>
+            <option value="wrong_desc">错次从多到少</option>
+            <option value="accuracy_asc">正确率从低到高</option>
+            <option value="last_studied_desc">最近学习时间</option>
+            <option value="alpha_asc">字母 A—Z</option>
+            <option value="group_asc">原文档分组</option>
+          </select>
+        </div>
+
+        {viewMode === "dictation" && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-10 bg-[var(--bg-card)]"
+            onClick={() => {
+              setDictationMask((m) => (m === "zh" ? "en" : "zh"));
+              setRevealedIds(new Set());
+            }}
+          >
+            {dictationMask === "zh" ? "遮盖中文" : "遮盖英文"}
+          </Button>
+        )}
+
+        {/* Yearly Frequency Switch (Screen 05 right side) */}
+        {viewMode === "table" && (
+          <label className="hidden md:inline-flex items-center gap-2 ml-auto text-[13px] text-[var(--text-secondary)] cursor-pointer select-none">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showYearlyFreq}
+              onClick={() => setShowYearlyFreq((v) => !v)}
+              className={cn(
+                "relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer",
+                showYearlyFreq ? "bg-[var(--brand)]" : "bg-[var(--border-strong)]"
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform",
+                  showYearlyFreq ? "translate-x-[18px]" : "translate-x-[3px]"
+                )}
+              />
+            </button>
+            <span>分年词频</span>
+          </label>
+        )}
+      </div>
+
+      {/* Collapsible Filter Panel */}
+      {showFilters && (
+        <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 space-y-3 lexi-enter">
+          <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
+            <select
+              value={level}
+              onChange={(e) => {
+                setLevel(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 rounded-lg bg-[var(--bg-page)] border border-[var(--border-subtle)] px-2.5"
+            >
+              <option value="all">等级：全部</option>
+              <option value="A">A类 核心 (300)</option>
+              <option value="B">B类 巩固 (975)</option>
+              <option value="C">C类 扩展 (1500)</option>
+              <option value="G">G类 基础 (225)</option>
+            </select>
+
+            <select
+              value={freqTier}
+              onChange={(e) => {
+                setFreqTier(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 rounded-lg bg-[var(--bg-page)] border border-[var(--border-subtle)] px-2.5"
+            >
+              <option value="all">频段：全部</option>
+              <option value="ultra_high">超高频 (≥10次)</option>
+              <option value="high">高频 (5—9次)</option>
+              <option value="medium">中频 (2—4次)</option>
+              <option value="low">低频 (1次)</option>
+              <option value="supplement">补充词 (0次)</option>
+            </select>
+
+            <select
+              value={minYears}
+              onChange={(e) => {
+                setMinYears(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 rounded-lg bg-[var(--bg-page)] border border-[var(--border-subtle)] px-2.5"
+            >
+              <option value="0">出现年份：不限</option>
+              <option value="5">连续 5 年均出现</option>
+              <option value="4">至少 4 年</option>
+              <option value="3">至少 3 年</option>
+              <option value="2">至少 2 年</option>
+              <option value="1">至少 1 年</option>
+            </select>
+
+            <select
+              value={mastery}
+              onChange={(e) => {
+                setMastery(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 rounded-lg bg-[var(--bg-page)] border border-[var(--border-subtle)] px-2.5"
+            >
+              <option value="all">状态：全部</option>
+              <option value="unlearned">未学习</option>
+              <option value="unfamiliar">不熟</option>
+              <option value="learning">学习中</option>
+              <option value="familiar">基本掌握</option>
+              <option value="mastered">已掌握</option>
+              <option value="unmastered">全部未掌握</option>
+            </select>
+
+            {activeFilterCount > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  setQ("");
-                  setPage(1);
-                }}
-                aria-label="清空搜索"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                onClick={resetFilters}
+                className="text-[var(--brand)] hover:underline cursor-pointer ml-auto"
               >
-                <X className="h-3.5 w-3.5" />
+                重置筛选
               </button>
             )}
           </div>
 
-          <select
-            value={level}
-            onChange={(e) => {
-              setLevel(e.target.value);
-              setPage(1);
-            }}
-            className="md:col-span-2 h-11 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 text-[13px] text-[var(--text-primary)]"
-          >
-            <option value="all">全部等级 (3000)</option>
-            <option value="A">A类 核心 (300)</option>
-            <option value="B">B类 巩固 (975)</option>
-            <option value="C">C类 扩展 (1500)</option>
-            <option value="G">G类 基础 (225)</option>
-          </select>
-
-          <select
-            value={freqTier}
-            onChange={(e) => {
-              setFreqTier(e.target.value);
-              setPage(1);
-            }}
-            className="md:col-span-2 h-11 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 text-[13px] text-[var(--text-primary)]"
-          >
-            <option value="all">全部频段</option>
-            <option value="ultra_high">超高频 (≥10次)</option>
-            <option value="high">高频 (5—9次)</option>
-            <option value="medium">中频 (2—4次)</option>
-            <option value="low">低频 (1次)</option>
-            <option value="supplement">补充词 (0次)</option>
-          </select>
-
-          <div className="md:col-span-3 flex gap-2">
-            <select
-              value={sort}
-              onChange={(e) => {
-                setSort(e.target.value);
+          <div className="flex flex-wrap items-center gap-1 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setLetter("");
                 setPage(1);
               }}
-              className="flex-1 min-w-0 h-11 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] px-3 text-[13px] text-[var(--text-primary)]"
-            >
-              <option value="freq_desc">频次从高到低</option>
-              <option value="years_desc">跨年份从多到少</option>
-              <option value="wrong_desc">错次从多到少</option>
-              <option value="accuracy_asc">正确率从低到高</option>
-              <option value="last_studied_desc">最近学习时间</option>
-              <option value="alpha_asc">字母 A—Z</option>
-              <option value="group_asc">原文档分组</option>
-            </select>
-            <Button
-              variant={showFilters || activeFilterCount > 0 ? "secondary" : "outline"}
-              size="md"
-              onClick={() => setShowFilters((v) => !v)}
-              className="shrink-0 h-11 px-3"
-            >
-              <SlidersHorizontal className="h-4 w-4" />
-              {activeFilterCount > 0 && (
-                <span className="text-[11px] font-semibold text-[var(--brand)]">
-                  {activeFilterCount}
-                </span>
+              className={cn(
+                "h-7 px-2 rounded-md text-[11px] font-medium cursor-pointer",
+                letter === ""
+                  ? "bg-[var(--brand)] text-white dark:text-[#0B1915]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
               )}
-            </Button>
-          </div>
-        </div>
-
-        {/* Collapsible Advanced Filters & A-Z index */}
-        {showFilters && (
-          <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
-            <div className="flex flex-wrap items-center gap-2 text-[12px]">
-              <select
-                value={minYears}
-                onChange={(e) => {
-                  setMinYears(e.target.value);
-                  setPage(1);
-                }}
-                className="h-8 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] px-2.5 text-[var(--text-primary)]"
-              >
-                <option value="0">出现年份：不限</option>
-                <option value="5">连续 5 年均出现</option>
-                <option value="4">至少出现 4 年</option>
-                <option value="3">至少出现 3 年</option>
-                <option value="2">至少出现 2 年</option>
-                <option value="1">至少出现 1 年</option>
-              </select>
-
-              <select
-                value={mastery}
-                onChange={(e) => {
-                  setMastery(e.target.value);
-                  setPage(1);
-                }}
-                className="h-8 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] px-2.5 text-[var(--text-primary)]"
-              >
-                <option value="all">掌握状态：全部</option>
-                <option value="unlearned">未学习</option>
-                <option value="unfamiliar">不熟</option>
-                <option value="learning">学习中</option>
-                <option value="familiar">基本掌握</option>
-                <option value="mastered">已掌握</option>
-                <option value="unmastered">全部未掌握</option>
-              </select>
-
-              <select
-                value={favorite}
-                onChange={(e) => {
-                  setFavorite(e.target.value);
-                  setPage(1);
-                }}
-                className="h-8 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] px-2.5 text-[var(--text-primary)]"
-              >
-                <option value="all">收藏：全部</option>
-                <option value="yes">仅看已收藏</option>
-              </select>
-
-              <select
-                value={unfamiliar}
-                onChange={(e) => {
-                  setUnfamiliar(e.target.value);
-                  setPage(1);
-                }}
-                className="h-8 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] px-2.5 text-[var(--text-primary)]"
-              >
-                <option value="all">不熟：全部</option>
-                <option value="yes">仅看不熟词</option>
-              </select>
-
-              <div className="inline-flex items-center gap-1">
-                <span className="text-[var(--text-secondary)]">频次区间</span>
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="最小"
-                  value={minFreq}
-                  onChange={(e) => {
-                    setMinFreq(e.target.value);
-                    setPage(1);
-                  }}
-                  className="w-16 h-8 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] px-2 text-xs"
-                />
-                <span>-</span>
-                <input
-                  type="number"
-                  min={0}
-                  placeholder="最大"
-                  value={maxFreq}
-                  onChange={(e) => {
-                    setMaxFreq(e.target.value);
-                    setPage(1);
-                  }}
-                  className="w-16 h-8 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] px-2 text-xs"
-                />
-              </div>
-
-              {activeFilterCount > 0 && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="text-[var(--brand)] hover:underline cursor-pointer ml-auto"
-                >
-                  重置筛选
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1">
+            >
+              全部
+            </button>
+            {LETTERS.map((ch) => (
               <button
+                key={ch}
                 type="button"
                 onClick={() => {
-                  setLetter("");
+                  setLetter(letter === ch.toLowerCase() ? "" : ch.toLowerCase());
                   setPage(1);
                 }}
                 className={cn(
-                  "h-7 px-2 rounded-md text-[11px] font-medium cursor-pointer",
-                  letter === ""
+                  "h-7 w-7 rounded-md text-[11px] font-en font-medium cursor-pointer",
+                  letter === ch.toLowerCase()
                     ? "bg-[var(--brand)] text-white dark:text-[#0B1915]"
                     : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
                 )}
               >
-                全部
+                {ch}
               </button>
-              {LETTERS.map((ch) => (
-                <button
-                  key={ch}
-                  type="button"
-                  onClick={() => {
-                    setLetter(letter === ch.toLowerCase() ? "" : ch.toLowerCase());
-                    setPage(1);
-                  }}
-                  className={cn(
-                    "h-7 w-7 rounded-md text-[11px] font-en font-medium cursor-pointer",
-                    letter === ch.toLowerCase()
-                      ? "bg-[var(--brand)] text-white dark:text-[#0B1915]"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-                  )}
-                >
-                  {ch}
-                </button>
-              ))}
-            </div>
+            ))}
           </div>
-        )}
-
-        {/* Dictation toggle & compact result counter */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)] pt-1">
-          <span>
-            匹配 <strong className="text-[var(--text-primary)]">{filteredWords.length}</strong> / 3000 词
-          </span>
-          {viewMode === "dictation" && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setDictationMask((m) => (m === "zh" ? "en" : "zh"));
-                setRevealedIds(new Set());
-              }}
-            >
-              {dictationMask === "zh" ? "当前遮盖中文（点词核对）" : "当前遮盖英文（点词核对）"}
-            </Button>
-          )}
         </div>
-      </Card>
+      )}
 
       {/* Batch Selection Bar */}
       {selectedIds.size > 0 && (
-        <div className="sticky top-14 lg:top-4 z-20 rounded-2xl bg-[var(--brand)] text-white dark:text-[#0B1915] px-5 py-3 flex flex-wrap items-center justify-between gap-3 shadow-md">
-          <span className="text-[13px] font-medium">
-            已勾选 {selectedIds.size} 个单词，可直接发起专项默写或记忆练习
+        <div className="sticky top-18 z-20 rounded-xl bg-[var(--brand)] text-white dark:text-[#0B1915] px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-[13.5px] font-medium">
+            已勾选 {selectedIds.size} 个单词，可直接发起专项练习
           </span>
           <div className="flex items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => setSelectedIds(new Set())}>
-              清空勾选
+              清空
             </Button>
             <Button
               variant="outline"
               size="sm"
-              className="bg-white text-[#123D30] border-transparent hover:bg-white/90"
+              className="bg-white text-[#172F2B] border-transparent hover:bg-white/90"
               onClick={() =>
                 router.push(`/practice?ids=${Array.from(selectedIds).join(",")}`)
               }
             >
               <Play className="h-3.5 w-3.5" />
-              创建自定义练习
+              练这 {selectedIds.size} 词
             </Button>
           </div>
         </div>
@@ -624,24 +609,45 @@ export default function WordbankPage() {
 
       {/* Results Area */}
       {pageItems.length === 0 ? (
-        <Card>
+        <div className="py-12 border-t border-[var(--border-subtle)]">
           <EmptyState
-            title="未找到符合条件的单词"
-            description="尝试调整搜索关键词或放宽词频/等级筛选条件。"
+            title={
+              collectionTab === "unfamiliar"
+                ? "暂无不熟词汇"
+                : collectionTab === "favorites"
+                ? "还没有收藏单词"
+                : "未找到符合条件的单词"
+            }
+            description={
+              collectionTab === "unfamiliar"
+                ? "在练习中遇到拿不准的词，点击「不熟」会自动收入这里。"
+                : collectionTab === "favorites"
+                ? "在词库或练习中点击星标即可收藏重点词。"
+                : "尝试调整搜索关键词或放宽筛选条件。"
+            }
             action={
-              <Button variant="outline" size="sm" onClick={resetFilters}>
-                清除全部筛选
-              </Button>
+              collectionTab === "unfamiliar" ? (
+                <Button onClick={() => router.push("/practice")}>去练一组</Button>
+              ) : collectionTab === "favorites" ? (
+                <Button variant="outline" onClick={() => setCollectionTab("all")}>
+                  去词库挑词
+                </Button>
+              ) : (
+                <Button variant="outline" onClick={resetFilters}>
+                  清除筛选
+                </Button>
+              )
             }
           />
-        </Card>
+        </div>
       ) : viewMode === "table" ? (
-        <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-[13px]">
+        <div>
+          {/* Desktop Clean Editorial Hairline Table (Screen 05) */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-[14.5px]">
               <thead>
-                <tr className="bg-[var(--bg-subtle)]/60 border-b border-[var(--border-subtle)] text-left text-[11px] font-medium text-[var(--text-muted)]">
-                  <th className="py-3 pl-4 pr-2 w-9">
+                <tr className="border-y border-[var(--border-subtle)] text-left text-[12.5px] font-normal text-[var(--text-tertiary)]">
+                  <th className="py-3 pr-3 w-8">
                     <input
                       type="checkbox"
                       aria-label="全选当前页"
@@ -660,19 +666,21 @@ export default function WordbankPage() {
                       className="accent-[var(--brand)] cursor-pointer"
                     />
                   </th>
-                  <th className="py-3 px-2">#</th>
-                  <th className="py-3 px-2">单词 · 音标 · 谐音</th>
-                  <th className="py-3 px-2">中文释义</th>
-                  <th className="py-3 px-2">分组</th>
-                  <th className="py-3 px-1.5 text-center hidden md:table-cell">21</th>
-                  <th className="py-3 px-1.5 text-center hidden md:table-cell">22</th>
-                  <th className="py-3 px-1.5 text-center hidden md:table-cell">23</th>
-                  <th className="py-3 px-1.5 text-center hidden md:table-cell">24</th>
-                  <th className="py-3 px-1.5 text-center hidden md:table-cell">25</th>
-                  <th className="py-3 px-2 text-center">真题</th>
-                  <th className="py-3 px-2 text-center">错次</th>
-                  <th className="py-3 px-2">状态</th>
-                  <th className="py-3 pr-4 pl-2 text-right">收藏</th>
+                  <th className="py-3 px-2 font-normal">单词</th>
+                  <th className="py-3 px-2 font-normal">音标</th>
+                  <th className="py-3 px-2 font-normal">中文释义</th>
+                  {showYearlyFreq && (
+                    <>
+                      <th className="py-3 px-1.5 text-center font-normal">21</th>
+                      <th className="py-3 px-1.5 text-center font-normal">22</th>
+                      <th className="py-3 px-1.5 text-center font-normal">23</th>
+                      <th className="py-3 px-1.5 text-center font-normal">24</th>
+                      <th className="py-3 px-1.5 text-center font-normal">25</th>
+                    </>
+                  )}
+                  <th className="py-3 px-2 text-right font-normal">真题次数 ↓</th>
+                  <th className="py-3 px-4 font-normal">学习状态</th>
+                  <th className="py-3 pl-2 text-right font-normal w-20" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -683,9 +691,9 @@ export default function WordbankPage() {
                   return (
                     <tr
                       key={w.id}
-                      className="hover:bg-[var(--bg-subtle)]/40 transition-colors"
+                      className="group hover:bg-[var(--bg-subtle)]/40 transition-colors"
                     >
-                      <td className="py-3 pl-4 pr-2">
+                      <td className="py-4 pr-3">
                         <input
                           type="checkbox"
                           checked={selectedIds.has(w.id)}
@@ -693,78 +701,65 @@ export default function WordbankPage() {
                           className="accent-[var(--brand)] cursor-pointer"
                         />
                       </td>
-                      <td className="py-3 px-2 text-[11px] text-[var(--text-muted)] font-mono">
-                        {w.r}
-                      </td>
-                      <td className="py-3 px-2">
-                        <div className="flex items-center gap-2">
+                      <td className="py-4 px-2 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() => openWordDetail(w.id)}
-                            className="font-en text-[15px] font-semibold text-[var(--text-primary)] hover:text-[var(--brand)] cursor-pointer text-left"
+                            className="font-en text-[18px] font-medium text-[var(--text-primary)] hover:text-[var(--brand)] cursor-pointer text-left"
                           >
                             {w.w}
                           </button>
                           <PronunciationButton word={w.w} size="sm" />
                         </div>
-                        <div className="text-[11px] text-[var(--text-muted)] mt-0.5 flex flex-wrap gap-2">
-                          <span className="font-ipa text-[var(--brand)]">/{w.p}/</span>
-                          <span>{w.zh}</span>
-                        </div>
                       </td>
-                      <td className="py-3 px-2 max-w-[230px] text-[var(--text-primary)]">
+                      <td className="py-4 px-2 font-ipa text-[13.5px] text-[var(--text-secondary)] whitespace-nowrap">
+                        /{w.p}/
+                      </td>
+                      <td className="py-4 px-2 text-[var(--text-primary)] max-w-[320px]">
                         {w.m}
                       </td>
-                      <td className="py-3 px-2 whitespace-nowrap">
-                        <Badge>{w.g}</Badge>
-                      </td>
-                      <td className="py-3 px-1.5 text-center text-[11px] text-[var(--text-muted)] hidden md:table-cell">
-                        {w.f21}
-                      </td>
-                      <td className="py-3 px-1.5 text-center text-[11px] text-[var(--text-muted)] hidden md:table-cell">
-                        {w.f22}
-                      </td>
-                      <td className="py-3 px-1.5 text-center text-[11px] text-[var(--text-muted)] hidden md:table-cell">
-                        {w.f23}
-                      </td>
-                      <td className="py-3 px-1.5 text-center text-[11px] text-[var(--text-muted)] hidden md:table-cell">
-                        {w.f24}
-                      </td>
-                      <td className="py-3 px-1.5 text-center text-[11px] text-[var(--text-muted)] hidden md:table-cell">
-                        {w.f25}
-                      </td>
-                      <td className="py-3 px-2 text-center font-semibold text-[var(--brand)]">
+                      {showYearlyFreq && (
+                        <>
+                          <td className="py-4 px-1.5 text-center text-[12px] text-[var(--text-tertiary)] tabular-nums">{w.f21}</td>
+                          <td className="py-4 px-1.5 text-center text-[12px] text-[var(--text-tertiary)] tabular-nums">{w.f22}</td>
+                          <td className="py-4 px-1.5 text-center text-[12px] text-[var(--text-tertiary)] tabular-nums">{w.f23}</td>
+                          <td className="py-4 px-1.5 text-center text-[12px] text-[var(--text-tertiary)] tabular-nums">{w.f24}</td>
+                          <td className="py-4 px-1.5 text-center text-[12px] text-[var(--text-tertiary)] tabular-nums">{w.f25}</td>
+                        </>
+                      )}
+                      <td className="py-4 px-2 text-right font-semibold text-[var(--brand)] tabular-nums">
                         {w.f}
                       </td>
-                      <td className="py-3 px-2 text-center text-[12px] font-medium text-[var(--wrong)]">
-                        {st?.wc ?? 0}
+                      <td className="py-4 px-4 text-[13.5px] text-[var(--text-secondary)] whitespace-nowrap">
+                        {MASTERY_LABELS[masteryKey]?.label || masteryKey}
                       </td>
-                      <td className="py-3 px-2 whitespace-nowrap">
-                        <span
-                          className={cn(
-                            "inline-flex rounded-md px-2 py-0.5 text-[11px] font-medium",
-                            MASTERY_LABELS[masteryKey]?.color
-                          )}
-                        >
-                          {MASTERY_LABELS[masteryKey]?.label || masteryKey}
-                        </span>
-                      </td>
-                      <td className="py-3 pr-4 pl-2 text-right">
-                        <button
-                          type="button"
-                          onClick={() => toggleFavorite(w.id)}
-                          aria-label="收藏"
-                          className="p-1.5 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
-                        >
-                          <Star
-                            className={cn(
-                              "h-4 w-4 transition-colors",
-                              isFav
-                                ? "text-[var(--favorite)] fill-current"
-                                : "text-[var(--text-muted)]"
-                            )}
-                          />
-                        </button>
+                      <td className="py-4 pl-2 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => toggleFavorite(w.id)}
+                            aria-label="收藏"
+                            className="p-1.5 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
+                          >
+                            <Star
+                              className={cn(
+                                "h-4 w-4 transition-colors",
+                                isFav
+                                  ? "text-[var(--favorite)] fill-current"
+                                  : "text-[var(--text-tertiary)]"
+                              )}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openWordDetail(w.id)}
+                            aria-label="查看详情"
+                            className="p-1.5 rounded-lg text-[var(--text-tertiary)] hover:text-[var(--brand)] cursor-pointer"
+                          >
+                            <ChevronRight className="h-4 w-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -772,27 +767,78 @@ export default function WordbankPage() {
               </tbody>
             </table>
           </div>
-        </Card>
+
+          {/* Mobile 2-line Word Rows (Zero horizontal scroll!) */}
+          <div className="md:hidden divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+            {pageItems.map((w) => {
+              const st = statsMap[w.id];
+              const masteryKey = (st?.m ?? "unlearned") as MasteryLevel;
+              const isFav = favSet.has(w.id);
+              return (
+                <div key={w.id} className="py-3.5 flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openWordDetail(w.id)}
+                        className="font-en text-[18px] font-medium text-[var(--text-primary)]"
+                      >
+                        {w.w}
+                      </button>
+                      <PronunciationButton word={w.w} size="sm" />
+                      <span className="font-ipa text-[12px] text-[var(--text-tertiary)]">
+                        /{w.p}/
+                      </span>
+                    </div>
+                    <p className="text-[14px] text-[var(--text-primary)]">{w.m}</p>
+                    <p className="text-[12px] text-[var(--text-tertiary)]">
+                      真题 <strong className="text-[var(--brand)]">{w.f}</strong> 次 ·{" "}
+                      {MASTERY_LABELS[masteryKey]?.label}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleFavorite(w.id)}
+                    aria-label="收藏"
+                    className="p-2 text-[var(--text-tertiary)]"
+                  >
+                    <Star
+                      className={cn(
+                        "h-4 w-4",
+                        isFav && "text-[var(--favorite)] fill-current"
+                      )}
+                    />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+        /* Card & Dictation Modes */
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {pageItems.map((w) => {
             const revealed = viewMode === "card" || revealedIds.has(w.id);
             const st = statsMap[w.id];
             const masteryKey = (st?.m ?? "unlearned") as MasteryLevel;
             const isFav = favSet.has(w.id);
             return (
-              <Card key={w.id} className="p-4 flex flex-col justify-between gap-3">
+              <div
+                key={w.id}
+                className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 flex flex-col justify-between gap-3"
+              >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)]">
                       <input
                         type="checkbox"
                         checked={selectedIds.has(w.id)}
                         onChange={() => toggleSelect(w.id)}
                         className="accent-[var(--brand)] cursor-pointer"
                       />
-                      <Badge>{w.g}</Badge>
-                      <Badge variant="brand">真题 {w.f} 次</Badge>
+                      <span>{w.g}</span>
+                      <span>·</span>
+                      <span className="text-[var(--brand)] font-medium">真题 {w.f} 次</span>
                     </div>
                     <button
                       type="button"
@@ -804,7 +850,7 @@ export default function WordbankPage() {
                           "h-4 w-4",
                           isFav
                             ? "text-[var(--favorite)] fill-current"
-                            : "text-[var(--text-muted)]"
+                            : "text-[var(--text-tertiary)]"
                         )}
                       />
                     </button>
@@ -812,12 +858,12 @@ export default function WordbankPage() {
 
                   <div className="flex items-center justify-between gap-2 pt-0.5">
                     {viewMode === "dictation" && dictationMask === "en" && !revealed ? (
-                      <span className="text-[13px] text-[var(--text-muted)] italic">[英文已遮盖]</span>
+                      <span className="text-[13px] text-[var(--text-tertiary)] italic">[英文已遮盖]</span>
                     ) : (
                       <button
                         type="button"
                         onClick={() => openWordDetail(w.id)}
-                        className="font-en text-xl font-semibold text-[var(--text-primary)] hover:text-[var(--brand)] cursor-pointer text-left"
+                        className="font-en text-[22px] font-medium text-[var(--text-primary)] hover:text-[var(--brand)] cursor-pointer text-left"
                       >
                         {w.w}
                       </button>
@@ -826,27 +872,18 @@ export default function WordbankPage() {
                   </div>
 
                   {revealed && (
-                    <p className="font-ipa text-[12px] text-[var(--brand)]">
-                      /{w.p}/ · <span className="text-[var(--text-secondary)]">{w.zh}</span>
-                    </p>
+                    <p className="font-ipa text-[12.5px] text-[var(--text-secondary)]">/{w.p}/</p>
                   )}
 
                   {viewMode === "dictation" && dictationMask === "zh" && !revealed ? (
-                    <p className="text-[13px] text-[var(--text-muted)] italic py-1">[中文释义已遮盖]</p>
+                    <p className="text-[13.5px] text-[var(--text-tertiary)] italic py-1">[中文释义已遮盖]</p>
                   ) : (
-                    <p className="text-[13px] font-medium text-[var(--text-primary)]">{w.m}</p>
+                    <p className="text-[14px] text-[var(--text-primary)]">{w.m}</p>
                   )}
                 </div>
 
-                <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between text-[11px]">
-                  <span
-                    className={cn(
-                      "px-2 py-0.5 rounded-md font-medium",
-                      MASTERY_LABELS[masteryKey]?.color
-                    )}
-                  >
-                    {MASTERY_LABELS[masteryKey]?.label}
-                  </span>
+                <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
+                  <span>{MASTERY_LABELS[masteryKey]?.label}</span>
                   {viewMode === "dictation" ? (
                     <button
                       type="button"
@@ -864,69 +901,85 @@ export default function WordbankPage() {
                       {revealed ? "隐藏" : "核对答案"}
                     </button>
                   ) : (
-                    <span className="text-[var(--text-muted)] font-mono">
-                      21-25: {w.f21}/{w.f22}/{w.f23}/{w.f24}/{w.f25}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openWordDetail(w.id)}
+                      className="text-[var(--brand)] hover:underline cursor-pointer"
+                    >
+                      详情
+                    </button>
                   )}
                 </div>
-              </Card>
+              </div>
             );
           })}
         </div>
       )}
 
-      {/* Pagination */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <p className="text-[12px] text-[var(--text-secondary)]">
-          共 <strong className="text-[var(--text-primary)]">{filteredWords.length}</strong> 词 · 第{" "}
-          {safePage} / {totalPages} 页
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={safePage <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
+      {/* Quiet Editorial Pagination & Disclaimer Footer (Screen 05) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-[13px] text-[var(--text-secondary)]">
+        <span title={CORPUS_FREQUENCY_DISCLAIMER}>
+          词频统计范围 2021—2025 年真题样本
+        </span>
+
+        <div className="flex items-center gap-4">
+          <select
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setPage(1);
+            }}
+            className="bg-transparent text-[13px] text-[var(--text-secondary)] cursor-pointer"
           >
-            <ChevronLeft className="h-4 w-4" />
-            上一页
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={safePage >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-          >
-            下一页
-            <ChevronRight className="h-4 w-4" />
-          </Button>
+            <option value={25}>每页 25 词</option>
+            <option value={50}>每页 50 词</option>
+            <option value={100}>每页 100 词</option>
+          </select>
+
+          <div className="inline-flex items-center gap-2">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-subtle)] disabled:opacity-35 cursor-pointer"
+              aria-label="上一页"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="tabular-nums">
+              第 {safePage} / {totalPages} 页
+            </span>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="p-1.5 rounded-lg hover:bg-[var(--bg-subtle)] disabled:opacity-35 cursor-pointer"
+              aria-label="下一页"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Quiet Frequency Disclaimer Footer */}
-      <div className="rounded-xl bg-[var(--bg-subtle)]/70 px-4 py-3 text-[12px] text-[var(--text-secondary)] flex items-start gap-2 leading-relaxed">
-        <Info className="h-3.5 w-3.5 text-[var(--text-muted)] shrink-0 mt-0.5" />
-        <span>{CORPUS_FREQUENCY_DISCLAIMER}</span>
-      </div>
-
-      {/* Word Detail & Learning Timeline Modal */}
+      {/* Word Detail Side Drawer / Modal */}
       {detailWordId !== null && (
         <div
-          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/35 flex items-end sm:items-center justify-center sm:p-4"
           onClick={() => setDetailWordId(null)}
         >
-          <Card
-            className="w-full max-w-lg max-h-[85vh] overflow-y-auto p-6 space-y-4 shadow-lg"
+          <div
+            className="w-full sm:max-w-lg max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-6 space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <span className="text-[12px] font-medium text-[var(--text-muted)]">
-                单词详情与作答时间线
+              <span className="text-[12.5px] text-[var(--text-tertiary)]">
+                单词详情与作答记录
               </span>
               <button
                 type="button"
                 onClick={() => setDetailWordId(null)}
-                className="p-1 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -942,17 +995,17 @@ export default function WordbankPage() {
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <h3 className="font-en text-2xl font-bold text-[var(--text-primary)]">
+                    <h3 className="font-en text-[28px] font-medium text-[var(--text-primary)]">
                       {detailData.word.word}
                     </h3>
-                    <p className="font-ipa text-[13px] text-[var(--brand)] mt-0.5">
+                    <p className="font-ipa text-[13.5px] text-[var(--text-secondary)] mt-0.5">
                       /{detailData.word.phonetic}/ · 谐音：{detailData.word.chinese_pronunciation}
                     </p>
                   </div>
                   <PronunciationButton word={detailData.word.word} size="md" showControls />
                 </div>
 
-                <p className="text-[15px] font-medium text-[var(--text-primary)]">
+                <p className="text-[16px] font-medium text-[var(--text-primary)]">
                   {detailData.word.meanings}
                 </p>
 
@@ -966,13 +1019,15 @@ export default function WordbankPage() {
                     ["合计", detailData.word.total_frequency],
                   ].map(([yr, cnt]) => (
                     <div key={String(yr)}>
-                      <p className="text-[11px] text-[var(--text-muted)]">{yr}</p>
-                      <p className="font-semibold text-[var(--text-primary)] mt-0.5">{cnt}</p>
+                      <p className="text-[11px] text-[var(--text-tertiary)]">{yr}</p>
+                      <p className="font-semibold text-[var(--text-primary)] mt-0.5 tabular-nums">
+                        {cnt}
+                      </p>
                     </div>
                   ))}
                 </div>
 
-                <div className="text-[12px] text-[var(--text-secondary)] space-y-1.5">
+                <div className="text-[12.5px] text-[var(--text-secondary)] space-y-1.5">
                   <p>
                     分组：{detailData.word.original_group}（{detailData.word.group_title}）· 单选{" "}
                     {detailData.word.single_choice_frequency} / 阅读 {detailData.word.reading_frequency} / 选词{" "}
@@ -992,13 +1047,13 @@ export default function WordbankPage() {
                     </p>
                   )}
                   {detailData.word.example_sentence && (
-                    <p className="italic">例句：{detailData.word.example_sentence}</p>
+                    <p className="font-en italic">例句：{detailData.word.example_sentence}</p>
                   )}
-                  <p className="text-[11px] text-[var(--text-muted)]">{HOMOPHONIC_DISCLAIMER}</p>
+                  <p className="text-[11.5px] text-[var(--text-tertiary)]">{HOMOPHONIC_DISCLAIMER}</p>
                 </div>
 
                 <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
-                  <div className="flex items-center justify-between text-[12px]">
+                  <div className="flex items-center justify-between text-[12.5px]">
                     <span className="font-semibold text-[var(--text-primary)]">我的历史作答</span>
                     {detailData.stat && (
                       <span className="text-[var(--text-secondary)]">
@@ -1008,7 +1063,7 @@ export default function WordbankPage() {
                     )}
                   </div>
                   {detailData.timeline.length === 0 ? (
-                    <p className="text-[12px] text-[var(--text-muted)] py-3 text-center">
+                    <p className="text-[12.5px] text-[var(--text-tertiary)] py-3 text-center">
                       还没有练习过这个单词
                     </p>
                   ) : (
@@ -1019,7 +1074,7 @@ export default function WordbankPage() {
                           className="rounded-xl bg-[var(--bg-subtle)] px-3 py-2 flex items-center justify-between text-[12px]"
                         >
                           <div>
-                            <p className="text-[var(--text-muted)]">
+                            <p className="text-[var(--text-tertiary)]">
                               {formatBeijingDateTime(ev.answered_at)}
                             </p>
                             {ev.user_answer && (
@@ -1052,7 +1107,7 @@ export default function WordbankPage() {
                 </div>
               </div>
             )}
-          </Card>
+          </div>
         </div>
       )}
     </div>

@@ -3,25 +3,31 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg-page: #f7f8f6;
+  /* Warm paper-book editorial palette (Lexi-UI spec) */
+  --bg-page: #f9f8f3;
   --bg-card: #ffffff;
-  --bg-subtle: #eef2ef;
-  --bg-elevated: #ffffff;
-  --brand: #176b55;
-  --brand-hover: #105443;
-  --brand-deep: #0e3d30;
-  --brand-soft: #e8f3ed;
-  --text-primary: #172b25;
-  --text-secondary: #66736e;
-  --text-tertiary: #84918b;
-  --border-subtle: #e8ece9;
-  --border-strong: #d3dcd6;
-  --correct: #239967;
-  --correct-soft: rgba(35, 153, 103, 0.11);
-  --wrong: #d95d57;
-  --wrong-soft: rgba(217, 93, 87, 0.11);
-  --unfamiliar: #d59b42;
-  --unfamiliar-soft: rgba(213, 155, 66, 0.12);
+  --bg-subtle: #eff2ec;
+  --bg-elevated: #f3f5ee;
+  --bg-summary: #eaf0ea;
+  --brand: #17584b;
+  --brand-hover: #11443a;
+  --brand-deep: #0e362e;
+  --brand-soft: #e3ede6;
+  --terracotta: #a14e30;
+  --terracotta-soft: rgba(161, 78, 48, 0.1);
+  --bookmark: #c86d4a;
+  --text-primary: #172f2b;
+  --text-secondary: #52645e;
+  --text-tertiary: #7b8c86;
+  --text-muted: #7b8c86;
+  --border-subtle: #d9dfd6;
+  --border-strong: #c2ccc1;
+  --correct: #17584b;
+  --correct-soft: #e3ede6;
+  --wrong: #a14e30;
+  --wrong-soft: rgba(161, 78, 48, 0.1);
+  --unfamiliar: #b3772d;
+  --unfamiliar-soft: rgba(179, 119, 45, 0.12);
   --favorite: #c79f4d;
   --favorite-soft: rgba(199, 159, 77, 0.14);
 }
@@ -31,21 +37,26 @@
   --bg-card: #16201d;
   --bg-subtle: #1d2925;
   --bg-elevated: #1b2723;
-  --brand: #4ec49e;
-  --brand-hover: #64d3af;
+  --bg-summary: #182521;
+  --brand: #58c4a4;
+  --brand-hover: #6fd3b5;
   --brand-deep: #0a241c;
-  --brand-soft: rgba(78, 196, 158, 0.14);
-  --text-primary: #eef4f1;
-  --text-secondary: #98a8a1;
-  --text-tertiary: #73847d;
-  --border-subtle: #24332e;
-  --border-strong: #324640;
-  --correct: #38c48c;
-  --correct-soft: rgba(56, 196, 140, 0.15);
-  --wrong: #e67670;
-  --wrong-soft: rgba(230, 118, 112, 0.16);
-  --unfamiliar: #e9b15a;
-  --unfamiliar-soft: rgba(233, 177, 90, 0.16);
+  --brand-soft: rgba(88, 196, 164, 0.14);
+  --terracotta: #df8969;
+  --terracotta-soft: rgba(223, 137, 105, 0.15);
+  --bookmark: #d98260;
+  --text-primary: #efece4;
+  --text-secondary: #a1b0aa;
+  --text-tertiary: #788982;
+  --text-muted: #788982;
+  --border-subtle: #25342f;
+  --border-strong: #354942;
+  --correct: #58c4a4;
+  --correct-soft: rgba(88, 196, 164, 0.15);
+  --wrong: #df8969;
+  --wrong-soft: rgba(223, 137, 105, 0.16);
+  --unfamiliar: #e5b060;
+  --unfamiliar-soft: rgba(229, 176, 96, 0.16);
   --favorite: #dfc07a;
   --favorite-soft: rgba(223, 192, 122, 0.16);
 }
@@ -77,23 +88,44 @@ body {
   background-color: var(--bg-page);
   color: var(--text-primary);
   font-family:
-    "Inter",
-    "Plus Jakarta Sans",
     "PingFang SC",
     "HarmonyOS Sans SC",
-    "Noto Sans SC",
     "Hiragino Sans GB",
     "Microsoft YaHei",
+    "Noto Sans SC",
     system-ui,
     -apple-system,
     sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   text-rendering: optimizeLegibility;
 }
 
-/* Complete IPA character support so phonetic symbols never break */
+/* Chinese editorial serif for page titles & short prompts (zero blocking webfont download) */
+.font-serif-zh {
+  font-family:
+    "Songti SC",
+    "STSong",
+    "Source Han Serif SC",
+    "Noto Serif SC",
+    "SimSun",
+    "NSimSun",
+    Georgia,
+    serif;
+}
+
+/* English editorial serif for headwords & spelling inputs */
+.font-en {
+  font-family:
+    "Lora",
+    "Georgia",
+    "Cambria",
+    "Times New Roman",
+    serif;
+  letter-spacing: -0.01em;
+}
+
+/* Complete IPA character support so ə, ʊ, θ, ð, ˈ never break */
 .font-ipa {
   font-family:
     "Segoe UI",
@@ -106,48 +138,27 @@ body {
   letter-spacing: 0.01em;
 }
 
-.font-en {
-  font-family:
-    "Inter",
-    "Plus Jakarta Sans",
-    "Manrope",
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
-  letter-spacing: -0.02em;
-}
-
-/* Subtle surface elevation */
+/* Subtle paper surface (no heavy drop shadows or glossy cards) */
 .lexi-surface {
   background-color: var(--bg-card);
   border: 1px solid var(--border-subtle);
-  box-shadow: 0 1px 2px rgba(16, 40, 32, 0.03), 0 4px 14px -6px rgba(16, 40, 32, 0.04);
 }
 
 .dark .lexi-surface {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  background-color: var(--bg-card);
+  border-color: var(--border-subtle);
 }
 
-/* Soft ambient light for minimalist auth canvas */
+/* Soft paper auth background */
 .lexi-auth-bg {
   background-color: var(--bg-page);
-  background-image:
-    radial-gradient(60% 45% at 50% 0%, rgba(23, 107, 85, 0.055) 0%, transparent 100%),
-    radial-gradient(45% 40% at 85% 95%, rgba(23, 107, 85, 0.035) 0%, transparent 100%);
 }
 
-.dark .lexi-auth-bg {
-  background-image:
-    radial-gradient(60% 45% at 50% 0%, rgba(78, 196, 158, 0.07) 0%, transparent 100%),
-    radial-gradient(45% 40% at 85% 95%, rgba(78, 196, 158, 0.04) 0%, transparent 100%);
-}
-
-/* Fast GPU-composited card entrance (160ms, transform + opacity only) */
+/* Fast GPU-composited entrance (140ms, transform + opacity only) */
 @keyframes lexiFadeSlide {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -156,13 +167,13 @@ body {
 }
 
 .lexi-enter {
-  animation: lexiFadeSlide 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: lexiFadeSlide 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes lexiPop {
   0% {
     opacity: 0;
-    transform: scale(0.96);
+    transform: scale(0.98);
   }
   100% {
     opacity: 1;
@@ -171,10 +182,10 @@ body {
 }
 
 .lexi-pop {
-  animation: lexiPop 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: lexiPop 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Focus ring */
+/* Accessible focus ring */
 :focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
